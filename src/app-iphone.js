@@ -1,6 +1,6 @@
 // Mac-Seite des iPhone-Modus: Weiß- und Gamma-Abgleich per Auge, Abspielen der Kamera-Sequenz, Profil.
 (() => {
-  if (/[?&](iphone|ref)\b/.test(location.search)) return;
+  if ((/[?&](iphone|ref)\b/.test(location.search) || (/iPhone|iPad|iPod|Android/.test(navigator.userAgent) && !/[?&]desktop\b/.test(location.search)))) return;
   const $ = id => document.getElementById(id);
   const C = Color, IP = IPhoneMode;
   const sleep = ms => new Promise(r => setTimeout(r, ms));

@@ -77,7 +77,7 @@
   <p class="sub">Monitor kalibrieren und ICC-Profil erzeugen, direkt im Browser. Für X-Rite ColorMunki Display und i1Display Pro.</p>
 
   <div id="unsupported" class="bad" hidden>
-    <section><b>Dieser Browser kann nicht auf das Messgerät zugreifen.</b><br>Bitte die Seite in <b>Google Chrome</b> oder <b>Microsoft Edge</b> öffnen (Mac oder Windows).</section>
+    <section><b>Dieser Browser kann nicht auf das Messgerät zugreifen.</b><br>Bitte die Seite am Computer in <b>Google Chrome</b> oder <b>Microsoft Edge</b> öffnen (Mac oder Windows). Auf iPhone und iPad greift kein Browser auf USB-Messgeräte zu, auch Chrome nicht.</section>
   </div>
 
   <section id="s1">
@@ -1089,7 +1089,7 @@ const IPhoneMode = (() => {
 // ---- app-iphone.js ----
 // Mac-Seite des iPhone-Modus: Weiß- und Gamma-Abgleich per Auge, Abspielen der Kamera-Sequenz, Profil.
 (() => {
-  if (/[?&](iphone|ref)\b/.test(location.search)) return;
+  if ((/[?&](iphone|ref)\b/.test(location.search) || (/iPhone|iPad|iPod|Android/.test(navigator.userAgent) && !/[?&]desktop\b/.test(location.search)))) return;
   const $ = id => document.getElementById(id);
   const C = Color, IP = IPhoneMode;
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -1251,7 +1251,7 @@ const IPhoneMode = (() => {
 // ---- iphone-page.js ----
 // iPhone-Seite: Referenzweiß und Kamera-Auswertung der Graubalance-Sequenz.
 (() => {
-  if (!/[?&](iphone|ref)\b/.test(location.search)) return;
+  if (!(/[?&](iphone|ref)\b/.test(location.search) || (/iPhone|iPad|iPod|Android/.test(navigator.userAgent) && !/[?&]desktop\b/.test(location.search)))) return;
   const $ = id => document.getElementById(id);
   const IP = IPhoneMode;
   $('mainApp').hidden = true; $('phone').hidden = false;

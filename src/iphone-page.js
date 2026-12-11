@@ -1,6 +1,6 @@
 // iPhone-Seite: Referenzweiß und Kamera-Auswertung der Graubalance-Sequenz.
 (() => {
-  if (!/[?&](iphone|ref)\b/.test(location.search)) return;
+  if (!(/[?&](iphone|ref)\b/.test(location.search) || (/iPhone|iPad|iPod|Android/.test(navigator.userAgent) && !/[?&]desktop\b/.test(location.search)))) return;
   const $ = id => document.getElementById(id);
   const IP = IPhoneMode;
   $('mainApp').hidden = true; $('phone').hidden = false;
