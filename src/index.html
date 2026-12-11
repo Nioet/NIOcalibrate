@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NIOcalibrate – Monitor kalibrieren</title>
+<style>
+  :root { --bg:#161617; --card:#222224; --line:#36363a; --text:#ececef; --muted:#9a9aa2; --accent:#3b82f6; --ok:#4ade80; --warn:#fbbf24; --bad:#f87171; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 -apple-system, system-ui, "Segoe UI", sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 20px 80px; }
+  h1 { font-size: 26px; margin: 0; letter-spacing: -.01em; }
+  .sub { color: var(--muted); margin: 2px 0 22px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; margin: 14px 0; }
+  section.off { opacity: .45; pointer-events: none; }
+  h2 { font-size: 17px; margin: 0 0 10px; display: flex; gap: 10px; align-items: center; }
+  h2 .n { display:inline-grid; place-items:center; width:24px; height:24px; border-radius:50%; background:#33333a; font-size:13px; }
+  section.done h2 .n { background: var(--ok); color:#111; }
+  button { font: inherit; padding: 8px 16px; border-radius: 8px; border: 1px solid #4a4a50; background: #303034; color: var(--text); cursor: pointer; margin: 4px 8px 4px 0; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: white; font-weight: 600; }
+  button:disabled { opacity: .4; cursor: default; }
+  label { display: block; margin: 8px 0 2px; color: var(--muted); font-size: 13px; }
+  select, input[type=text] { font: inherit; background: #18181a; color: var(--text); border: 1px solid #45454b; border-radius: 7px; padding: 7px 9px; width: 100%; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 18px; }
+  ul.check { padding-left: 20px; margin: 6px 0; } ul.check li { margin: 3px 0; }
+  .note { color: var(--muted); font-size: 13px; }
+  .status { margin-top: 8px; min-height: 1.5em; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; margin-top: 8px; font-size: 14px; }
+  th, td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .sw { display:inline-block; width: 16px; height: 16px; border-radius: 4px; vertical-align: -3px; margin-right: 8px; border: 1px solid #555; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 8px 0; }
+  .kpi { background: #1a1a1c; border-radius: 8px; padding: 10px 12px; }
+  .kpi b { display: block; font-size: 20px; } .kpi span { color: var(--muted); font-size: 12px; }
+  .bars { display: grid; grid-template-columns: 70px 1fr 70px; gap: 6px 10px; align-items: center; margin: 10px 0; }
+  .bar { position: relative; height: 14px; background: #1a1a1c; border-radius: 7px; }
+  .bar::after { content: ''; position: absolute; left: 50%; top: -3px; bottom: -3px; width: 2px; background: #888; }
+  .bar i { position: absolute; top: 0; bottom: 0; border-radius: 7px; }
+  details { margin-top: 8px; } summary { cursor: pointer; color: var(--muted); }
+  #log { font: 12px/1.4 ui-monospace, monospace; color: var(--muted); white-space: pre-wrap; max-height: 200px; overflow: auto; }
+  .tabs button { margin-right: 4px; } .tabs button.on { background: #45454d; }
+  #overlay { position: fixed; inset: 0; background: #000; display: none; z-index: 100; cursor: none; }
+  #overlay #patch { position: absolute; }
+  #overlay.full #patch { inset: 0; }
+  #overlay.window #patch { left: 30%; right: 30%; top: 25%; bottom: 25%; }
+  #overlay .info { position: absolute; left: 14px; bottom: 10px; font: 12px system-ui; color: #777; }
+  progress { width: 100%; height: 8px; }
+  code { background: #111; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div id="overlay"><div id="patch"></div><div class="info" id="ovInfo"></div></div>
+<main>
+  <h1>NIOcalibrate</h1>
+  <p class="sub">Monitor kalibrieren und ICC-Profil erzeugen, direkt im Browser. Für X-Rite ColorMunki Display und i1Display Pro.</p>
+
+  <div id="unsupported" class="bad" hidden>
+    <section><b>Dieser Browser kann nicht auf das Messgerät zugreifen.</b><br>Bitte die Seite in <b>Google Chrome</b> oder <b>Microsoft Edge</b> öffnen (Mac oder Windows).</section>
+  </div>
+
+  <section id="s1">
+    <h2><span class="n">1</span>Vorbereitung</h2>
+    <div class="tabs"><button data-os="mac">Mac</button><button data-os="win">Windows</button></div>
+    <div data-for="mac">
+      <ul class="check">
+        <li>Monitor mindestens 30 Minuten eingeschaltet lassen.</li>
+        <li><b>Systemeinstellungen → Displays</b> → diesen Monitor → <b>Farbprofil: „sRGB IEC61966-2.1“</b> wählen. Nur für die Messung, danach kommt das neue Profil dorthin.</li>
+        <li>True Tone, „Helligkeit automatisch anpassen“ und Night Shift ausschalten.</li>
+        <li>Alte Kalibriersoftware beenden.</li>
+      </ul>
+    </div>
+    <div data-for="win" hidden>
+      <ul class="check">
+        <li>Monitor mindestens 30 Minuten eingeschaltet lassen.</li>
+        <li><b>Farbverwaltung</b> öffnen (Startmenü: „Farbverwaltung“ oder <code>colorcpl</code>) → diesen Monitor wählen → „Eigene Einstellungen für das Gerät verwenden“ → <b>„sRGB IEC61966-2.1“</b> hinzufügen und als Standardprofil festlegen. Nur für die Messung.</li>
+        <li>HDR, Nachtmodus und „Automatische Farbverwaltung“ für diesen Monitor ausschalten.</li>
+        <li>Andere Kalibriersoftware und Profil-Loader (z. B. DisplayCAL Profile Loader) beenden.</li>
+      </ul>
+    </div>
+    <ul class="check">
+      <li>Am Monitor einen neutralen Bildmodus wählen („Standard“/„Benutzer“), dynamischen Kontrast, Eco-Modus und Lichtsensor aus.</li>
+      <li><b>Dieses Browserfenster auf den Monitor schieben, der kalibriert werden soll.</b></li>
+    </ul>
+  </section>
+
+  <section id="s2">
+    <h2><span class="n">2</span>Messgerät verbinden</h2>
+    <button class="primary" id="btnConnect">Messgerät verbinden</button>
+    <div class="status" id="devStatus"></div>
+  </section>
+
+  <section id="s3" class="off">
+    <h2><span class="n">3</span>Ziele festlegen</h2>
+    <div class="grid">
+      <div><label>Name des Monitors (für das Profil)</label><input type="text" id="monName" placeholder="z. B. Dell U2720Q links"></div>
+      <div><label>Weißpunkt</label>
+        <select id="whitept">
+          <option value="6500" selected>6500 K (D65) – Foto, Web, Video</option>
+          <option value="5000">5000 K (D50) – Druckvorstufe</option>
+          <option value="5500">5500 K</option>
+          <option value="native">Nativ (unverändert)</option>
+        </select></div>
+      <div><label>Tonwertkurve</label>
+        <select id="trc">
+          <option value="gamma22" selected>Gamma 2,2 – Standard</option>
+          <option value="srgb">sRGB-Kurve</option>
+          <option value="gamma24">Gamma 2,4 – Video, dunkler Raum</option>
+          <option value="gamma18">Gamma 1,8</option>
+        </select></div>
+      <div><label>Messfeld</label>
+        <select id="patchMode">
+          <option value="full" selected>Vollbild (LCD)</option>
+          <option value="window">Fenster in der Mitte (OLED)</option>
+        </select></div>
+      <div><label>Spektralkorrektur für die Panel-Technik</label>
+        <select id="ccssMode"><option value="std" selected>Standard (wie ArgyllCMS)</option><option value="file">.ccss-Datei laden …</option></select>
+        <input type="file" id="ccssFile" accept=".ccss" hidden>
+        <div class="note" id="ccssInfo"></div>
+        <div class="note">Wide-Gamut-Monitore mit KSF/PFS-Hintergrundlicht (z. B. Eve Spectrum): am genauesten mit der Korrektur „PFS Phosphor“ aus DisplayCAL (Datei im Ordner <code>~/Library/Application Support/ArgyllCMS</code>).</div></div>
+    </div>
+  </section>
+
+  <section id="s4" class="off">
+    <h2><span class="n">4</span>Monitor vorab einstellen <span class="note">(optional, empfohlen)</span></h2>
+    <p class="note">Messgerät mittig auf den Bildschirm legen. Die App misst zuerst Schwarz und die Grundfarben, dann laufend das Weiß. Stell mit dem Monitormenü die Helligkeit ein (Foto: etwa 120 cd/m²) und, falls vorhanden, die RGB-Regler, bis alle Balken in der Mitte stehen. <b>Esc</b> beendet.</p>
+    <button id="btnAdjust">Einstellen starten</button>
+  </section>
+
+  <section id="s5" class="off">
+    <h2><span class="n">5</span>Kalibrieren und Profil erstellen</h2>
+    <p class="note">Messgerät mittig auf den Bildschirm, Diffusor geschlossen. Dauert etwa 3 bis 5 Minuten. Nicht die Maus bewegen. <b>Esc</b> bricht ab.</p>
+    <button class="primary" id="btnRun">Messung starten</button>
+    <progress id="prog" value="0" max="1" hidden></progress>
+    <div class="status" id="runStatus"></div>
+  </section>
+
+  <section id="s6" class="off">
+    <h2><span class="n">6</span>Ergebnis</h2>
+    <div id="result"></div>
+    <button class="primary" id="btnDownload">ICC-Profil herunterladen</button>
+    <button id="btnJson">Messdaten (JSON)</button>
+    <h3 style="font-size:15px;margin:18px 0 4px">Profil installieren</h3>
+    <div class="tabs"><button data-os="mac">Mac</button><button data-os="win">Windows</button></div>
+    <ol data-for="mac">
+      <li>Im Finder <b>Gehe zu → Gehe zum Ordner</b> (⇧⌘G) und <code>~/Library/ColorSync/Profiles</code> eingeben.</li>
+      <li>Die heruntergeladene <code>.icc</code>-Datei in diesen Ordner ziehen.</li>
+      <li><b>Systemeinstellungen → Displays</b> → diesen Monitor → <b>Farbprofil</b> → das neue Profil wählen. macOS lädt die Kalibrierkurven automatisch.</li>
+    </ol>
+    <ol data-for="win" hidden>
+      <li><b>Farbverwaltung</b> öffnen (<code>colorcpl</code>) → diesen Monitor wählen → „Eigene Einstellungen für das Gerät verwenden“.</li>
+      <li><b>Hinzufügen… → Durchsuchen…</b> → die <code>.icc</code>-Datei wählen → markieren → <b>Als Standardprofil festlegen</b>. Das sRGB-Profil von vorhin entfernen.</li>
+      <li>Registerkarte <b>Erweitert → Systemstandards ändern… → Erweitert</b> → <b>„Windows-Anzeigekalibrierung verwenden“</b> anhaken. Erst damit werden die Kalibrierkurven geladen.</li>
+      <li>Bei mehreren Monitoren für jeden Monitor ein eigenes Profil erstellen und zuweisen.</li>
+    </ol>
+    <p class="note">Die Prüfwerte oben wurden mit den Kalibrierkurven gemessen, die das Profil enthält. Nach dem Installieren zeigt der Monitor genau diesen Zustand.</p>
+  </section>
+
+  <details><summary>Protokoll</summary><div id="log"></div></details>
+</main>
+<!--SCRIPTS-->
+</body>
+</html>

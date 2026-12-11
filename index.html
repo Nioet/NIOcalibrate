@@ -1,0 +1,941 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NIOcalibrate – Monitor kalibrieren</title>
+<style>
+  :root { --bg:#161617; --card:#222224; --line:#36363a; --text:#ececef; --muted:#9a9aa2; --accent:#3b82f6; --ok:#4ade80; --warn:#fbbf24; --bad:#f87171; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 -apple-system, system-ui, "Segoe UI", sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 20px 80px; }
+  h1 { font-size: 26px; margin: 0; letter-spacing: -.01em; }
+  .sub { color: var(--muted); margin: 2px 0 22px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; margin: 14px 0; }
+  section.off { opacity: .45; pointer-events: none; }
+  h2 { font-size: 17px; margin: 0 0 10px; display: flex; gap: 10px; align-items: center; }
+  h2 .n { display:inline-grid; place-items:center; width:24px; height:24px; border-radius:50%; background:#33333a; font-size:13px; }
+  section.done h2 .n { background: var(--ok); color:#111; }
+  button { font: inherit; padding: 8px 16px; border-radius: 8px; border: 1px solid #4a4a50; background: #303034; color: var(--text); cursor: pointer; margin: 4px 8px 4px 0; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: white; font-weight: 600; }
+  button:disabled { opacity: .4; cursor: default; }
+  label { display: block; margin: 8px 0 2px; color: var(--muted); font-size: 13px; }
+  select, input[type=text] { font: inherit; background: #18181a; color: var(--text); border: 1px solid #45454b; border-radius: 7px; padding: 7px 9px; width: 100%; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 18px; }
+  ul.check { padding-left: 20px; margin: 6px 0; } ul.check li { margin: 3px 0; }
+  .note { color: var(--muted); font-size: 13px; }
+  .status { margin-top: 8px; min-height: 1.5em; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; margin-top: 8px; font-size: 14px; }
+  th, td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .sw { display:inline-block; width: 16px; height: 16px; border-radius: 4px; vertical-align: -3px; margin-right: 8px; border: 1px solid #555; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 8px 0; }
+  .kpi { background: #1a1a1c; border-radius: 8px; padding: 10px 12px; }
+  .kpi b { display: block; font-size: 20px; } .kpi span { color: var(--muted); font-size: 12px; }
+  .bars { display: grid; grid-template-columns: 70px 1fr 70px; gap: 6px 10px; align-items: center; margin: 10px 0; }
+  .bar { position: relative; height: 14px; background: #1a1a1c; border-radius: 7px; }
+  .bar::after { content: ''; position: absolute; left: 50%; top: -3px; bottom: -3px; width: 2px; background: #888; }
+  .bar i { position: absolute; top: 0; bottom: 0; border-radius: 7px; }
+  details { margin-top: 8px; } summary { cursor: pointer; color: var(--muted); }
+  #log { font: 12px/1.4 ui-monospace, monospace; color: var(--muted); white-space: pre-wrap; max-height: 200px; overflow: auto; }
+  .tabs button { margin-right: 4px; } .tabs button.on { background: #45454d; }
+  #overlay { position: fixed; inset: 0; background: #000; display: none; z-index: 100; cursor: none; }
+  #overlay #patch { position: absolute; }
+  #overlay.full #patch { inset: 0; }
+  #overlay.window #patch { left: 30%; right: 30%; top: 25%; bottom: 25%; }
+  #overlay .info { position: absolute; left: 14px; bottom: 10px; font: 12px system-ui; color: #777; }
+  progress { width: 100%; height: 8px; }
+  code { background: #111; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div id="overlay"><div id="patch"></div><div class="info" id="ovInfo"></div></div>
+<main>
+  <h1>NIOcalibrate</h1>
+  <p class="sub">Monitor kalibrieren und ICC-Profil erzeugen, direkt im Browser. Für X-Rite ColorMunki Display und i1Display Pro.</p>
+
+  <div id="unsupported" class="bad" hidden>
+    <section><b>Dieser Browser kann nicht auf das Messgerät zugreifen.</b><br>Bitte die Seite in <b>Google Chrome</b> oder <b>Microsoft Edge</b> öffnen (Mac oder Windows).</section>
+  </div>
+
+  <section id="s1">
+    <h2><span class="n">1</span>Vorbereitung</h2>
+    <div class="tabs"><button data-os="mac">Mac</button><button data-os="win">Windows</button></div>
+    <div data-for="mac">
+      <ul class="check">
+        <li>Monitor mindestens 30 Minuten eingeschaltet lassen.</li>
+        <li><b>Systemeinstellungen → Displays</b> → diesen Monitor → <b>Farbprofil: „sRGB IEC61966-2.1“</b> wählen. Nur für die Messung, danach kommt das neue Profil dorthin.</li>
+        <li>True Tone, „Helligkeit automatisch anpassen“ und Night Shift ausschalten.</li>
+        <li>Alte Kalibriersoftware beenden.</li>
+      </ul>
+    </div>
+    <div data-for="win" hidden>
+      <ul class="check">
+        <li>Monitor mindestens 30 Minuten eingeschaltet lassen.</li>
+        <li><b>Farbverwaltung</b> öffnen (Startmenü: „Farbverwaltung“ oder <code>colorcpl</code>) → diesen Monitor wählen → „Eigene Einstellungen für das Gerät verwenden“ → <b>„sRGB IEC61966-2.1“</b> hinzufügen und als Standardprofil festlegen. Nur für die Messung.</li>
+        <li>HDR, Nachtmodus und „Automatische Farbverwaltung“ für diesen Monitor ausschalten.</li>
+        <li>Andere Kalibriersoftware und Profil-Loader (z. B. DisplayCAL Profile Loader) beenden.</li>
+      </ul>
+    </div>
+    <ul class="check">
+      <li>Am Monitor einen neutralen Bildmodus wählen („Standard“/„Benutzer“), dynamischen Kontrast, Eco-Modus und Lichtsensor aus.</li>
+      <li><b>Dieses Browserfenster auf den Monitor schieben, der kalibriert werden soll.</b></li>
+    </ul>
+  </section>
+
+  <section id="s2">
+    <h2><span class="n">2</span>Messgerät verbinden</h2>
+    <button class="primary" id="btnConnect">Messgerät verbinden</button>
+    <div class="status" id="devStatus"></div>
+  </section>
+
+  <section id="s3" class="off">
+    <h2><span class="n">3</span>Ziele festlegen</h2>
+    <div class="grid">
+      <div><label>Name des Monitors (für das Profil)</label><input type="text" id="monName" placeholder="z. B. Dell U2720Q links"></div>
+      <div><label>Weißpunkt</label>
+        <select id="whitept">
+          <option value="6500" selected>6500 K (D65) – Foto, Web, Video</option>
+          <option value="5000">5000 K (D50) – Druckvorstufe</option>
+          <option value="5500">5500 K</option>
+          <option value="native">Nativ (unverändert)</option>
+        </select></div>
+      <div><label>Tonwertkurve</label>
+        <select id="trc">
+          <option value="gamma22" selected>Gamma 2,2 – Standard</option>
+          <option value="srgb">sRGB-Kurve</option>
+          <option value="gamma24">Gamma 2,4 – Video, dunkler Raum</option>
+          <option value="gamma18">Gamma 1,8</option>
+        </select></div>
+      <div><label>Messfeld</label>
+        <select id="patchMode">
+          <option value="full" selected>Vollbild (LCD)</option>
+          <option value="window">Fenster in der Mitte (OLED)</option>
+        </select></div>
+      <div><label>Spektralkorrektur für die Panel-Technik</label>
+        <select id="ccssMode"><option value="std" selected>Standard (wie ArgyllCMS)</option><option value="file">.ccss-Datei laden …</option></select>
+        <input type="file" id="ccssFile" accept=".ccss" hidden>
+        <div class="note" id="ccssInfo"></div>
+        <div class="note">Wide-Gamut-Monitore mit KSF/PFS-Hintergrundlicht (z. B. Eve Spectrum): am genauesten mit der Korrektur „PFS Phosphor“ aus DisplayCAL (Datei im Ordner <code>~/Library/Application Support/ArgyllCMS</code>).</div></div>
+    </div>
+  </section>
+
+  <section id="s4" class="off">
+    <h2><span class="n">4</span>Monitor vorab einstellen <span class="note">(optional, empfohlen)</span></h2>
+    <p class="note">Messgerät mittig auf den Bildschirm legen. Die App misst zuerst Schwarz und die Grundfarben, dann laufend das Weiß. Stell mit dem Monitormenü die Helligkeit ein (Foto: etwa 120 cd/m²) und, falls vorhanden, die RGB-Regler, bis alle Balken in der Mitte stehen. <b>Esc</b> beendet.</p>
+    <button id="btnAdjust">Einstellen starten</button>
+  </section>
+
+  <section id="s5" class="off">
+    <h2><span class="n">5</span>Kalibrieren und Profil erstellen</h2>
+    <p class="note">Messgerät mittig auf den Bildschirm, Diffusor geschlossen. Dauert etwa 3 bis 5 Minuten. Nicht die Maus bewegen. <b>Esc</b> bricht ab.</p>
+    <button class="primary" id="btnRun">Messung starten</button>
+    <progress id="prog" value="0" max="1" hidden></progress>
+    <div class="status" id="runStatus"></div>
+  </section>
+
+  <section id="s6" class="off">
+    <h2><span class="n">6</span>Ergebnis</h2>
+    <div id="result"></div>
+    <button class="primary" id="btnDownload">ICC-Profil herunterladen</button>
+    <button id="btnJson">Messdaten (JSON)</button>
+    <h3 style="font-size:15px;margin:18px 0 4px">Profil installieren</h3>
+    <div class="tabs"><button data-os="mac">Mac</button><button data-os="win">Windows</button></div>
+    <ol data-for="mac">
+      <li>Im Finder <b>Gehe zu → Gehe zum Ordner</b> (⇧⌘G) und <code>~/Library/ColorSync/Profiles</code> eingeben.</li>
+      <li>Die heruntergeladene <code>.icc</code>-Datei in diesen Ordner ziehen.</li>
+      <li><b>Systemeinstellungen → Displays</b> → diesen Monitor → <b>Farbprofil</b> → das neue Profil wählen. macOS lädt die Kalibrierkurven automatisch.</li>
+    </ol>
+    <ol data-for="win" hidden>
+      <li><b>Farbverwaltung</b> öffnen (<code>colorcpl</code>) → diesen Monitor wählen → „Eigene Einstellungen für das Gerät verwenden“.</li>
+      <li><b>Hinzufügen… → Durchsuchen…</b> → die <code>.icc</code>-Datei wählen → markieren → <b>Als Standardprofil festlegen</b>. Das sRGB-Profil von vorhin entfernen.</li>
+      <li>Registerkarte <b>Erweitert → Systemstandards ändern… → Erweitert</b> → <b>„Windows-Anzeigekalibrierung verwenden“</b> anhaken. Erst damit werden die Kalibrierkurven geladen.</li>
+      <li>Bei mehreren Monitoren für jeden Monitor ein eigenes Profil erstellen und zuweisen.</li>
+    </ol>
+    <p class="note">Die Prüfwerte oben wurden mit den Kalibrierkurven gemessen, die das Profil enthält. Nach dem Installieren zeigt der Monitor genau diesen Zustand.</p>
+  </section>
+
+  <details><summary>Protokoll</summary><div id="log"></div></details>
+</main>
+<script>
+// ---- cmf.js ----
+// CIE 1931 2° Normalbeobachter, 380–730 nm in 1-nm-Schritten (Quelle: colour-science)
+const CMF_1931 = [
+[0.001368,0.00150205,0.00164233,0.00180238,0.00199576,0.002236,0.00253539,0.0028926,0.00330083,0.00375324,0.004243,0.00476239,0.00533005,0.00597871,0.00674112,0.00765,0.00875137,0.0100289,0.0114217,0.012869,0.01431,0.0157044,0.0171474,0.0187812,0.020748,0.02319,0.0262074,0.0297825,0.0338809,0.0384682,0.04351,0.0489956,0.0550226,0.0617188,0.069212,0.07763,0.0869581,0.0971767,0.108406,0.120767,0.13438,0.149358,0.165396,0.181983,0.198611,0.21477,0.230187,0.24488,0.258777,0.271808,0.2839,0.294944,0.304896,0.313787,0.321645,0.3285,0.334351,0.33921,0.343121,0.34613,0.34828,0.3496,0.350147,0.350013,0.349287,0.34806,0.346373,0.344262,0.341809,0.339094,0.3362,0.333198,0.330041,0.326636,0.322887,0.3187,0.314025,0.308884,0.30329,0.297258,0.2908,0.28397,0.276721,0.268918,0.260423,0.2511,0.240848,0.229851,0.218407,0.206812,0.19536,0.184214,0.173327,0.162688,0.152283,0.1421,0.132179,0.12257,0.113275,0.104298,0.09564,0.0872996,0.079308,0.0717178,0.064581,0.05795,0.0518621,0.0462815,0.0411509,0.0364128,0.03201,0.0279172,0.0241444,0.020687,0.0175404,0.0147,0.0121618,0.00991996,0.00796724,0.00629635,0.0049,0.00377717,0.00294532,0.00242488,0.00223629,0.0024,0.00292552,0.00383656,0.00517484,0.00698208,0.0093,0.0121495,0.0155359,0.0194775,0.0239928,0.0291,0.0348148,0.0411202,0.047985,0.0553786,0.06327,0.071635,0.0804622,0.08974,0.0994564,0.1096,0.120167,0.131115,0.142368,0.153854,0.1655,0.177257,0.18914,0.201169,0.213366,0.22575,0.238321,0.251067,0.263992,0.277102,0.2904,0.303891,0.317573,0.331438,0.345483,0.3597,0.374084,0.38864,0.403378,0.418312,0.43345,0.448795,0.464336,0.480064,0.495971,0.51205,0.528296,0.544692,0.561209,0.577821,0.5945,0.611221,0.627976,0.64476,0.66157,0.6784,0.695239,0.712059,0.728828,0.745519,0.7621,0.778543,0.794826,0.810926,0.826825,0.8425,0.857933,0.873082,0.887894,0.902318,0.9163,0.929799,0.942798,0.955278,0.967218,0.9786,0.989386,0.999549,1.00909,1.01801,1.0263,1.03398,1.04099,1.04719,1.05247,1.0567,1.05979,1.0618,1.06281,1.06291,1.0622,1.06074,1.05844,1.05522,1.05098,1.0456,1.03904,1.03136,1.02267,1.01305,1.0026,0.991367,0.979331,0.966492,0.952848,0.9384,0.923194,0.907244,0.890502,0.87292,0.85445,0.835084,0.814946,0.794186,0.772954,0.7514,0.729584,0.707589,0.685602,0.66381,0.6424,0.621515,0.601114,0.581105,0.561398,0.5419,0.5226,0.503546,0.484744,0.466194,0.4479,0.429861,0.412098,0.394644,0.377533,0.3608,0.344456,0.328517,0.313019,0.298001,0.2835,0.269545,0.256118,0.24319,0.230727,0.2187,0.207097,0.195923,0.185171,0.174832,0.1649,0.155367,0.14623,0.13749,0.129147,0.1212,0.11364,0.106465,0.0996904,0.0933306,0.0874,0.081901,0.0768043,0.0720771,0.0676866,0.0636,0.0598068,0.0562822,0.052971,0.0498186,0.04677,0.043784,0.0408754,0.0380726,0.0354046,0.0329,0.0305642,0.0283806,0.0263448,0.0244528,0.0227,0.0210843,0.0195999,0.0182373,0.0169872,0.01584,0.0147906,0.0138313,0.0129487,0.0121292,0.0113592,0.0106294,0.00993885,0.00928842,0.00867885,0.00811092,0.00758239,0.00708875,0.00662731,0.00619541,0.00579035,0.00540983,0.00505258,0.00471751,0.00440351,0.00410946,0.00383391,0.00357575,0.00333434,0.00310908,0.00289933,0.00270435,0.00252302,0.00235417,0.00219662,0.00204919,0.00191096,0.00178144,0.00166011,0.00154646,0.00143997],
+[3.9e-05,4.28264e-05,4.69146e-05,5.15896e-05,5.71764e-05,6.4e-05,7.23442e-05,8.22122e-05,9.35082e-05,0.000106136,0.00012,0.000134984,0.000151492,0.000170208,0.000191816,0.000217,0.000246907,0.00028124,0.00031852,0.000357267,0.000396,0.000433715,0.000473024,0.000517876,0.000572219,0.00064,0.00072456,0.0008255,0.00094116,0.00106988,0.00121,0.00136209,0.00153075,0.00172037,0.00193532,0.00218,0.0024548,0.002764,0.0031178,0.0035264,0.004,0.00454624,0.00515932,0.00582928,0.00654616,0.0073,0.00808651,0.00890872,0.00976768,0.0106644,0.0116,0.0125732,0.0135827,0.0146297,0.0157151,0.01684,0.0180074,0.0192145,0.0204539,0.0217182,0.023,0.0242946,0.0256102,0.0269586,0.0283513,0.0298,0.0313108,0.0328837,0.0345211,0.0362257,0.038,0.0398467,0.041768,0.043766,0.0458427,0.048,0.0502437,0.052573,0.0549806,0.0574587,0.06,0.062602,0.0652775,0.0680421,0.0709111,0.0739,0.077016,0.0802664,0.0836668,0.0872328,0.09098,0.0949175,0.0990458,0.103367,0.107885,0.1126,0.117532,0.122674,0.127993,0.133453,0.13902,0.144676,0.150469,0.156462,0.162718,0.1693,0.176243,0.183558,0.191273,0.199418,0.20802,0.21712,0.226735,0.236857,0.247481,0.2586,0.270185,0.282294,0.29505,0.308578,0.323,0.338402,0.354686,0.371699,0.389288,0.4073,0.42563,0.44431,0.463394,0.48294,0.503,0.523569,0.544512,0.56569,0.586965,0.6082,0.629346,0.650307,0.670875,0.690842,0.71,0.728185,0.745464,0.761969,0.777837,0.7932,0.80811,0.822496,0.836307,0.849492,0.862,0.873811,0.884962,0.895494,0.905443,0.91485,0.923735,0.932092,0.939923,0.947225,0.954,0.960256,0.966007,0.971261,0.976022,0.9803,0.984092,0.987418,0.990313,0.992812,0.99495,0.996711,0.998098,0.999112,0.999748,1,0.999857,0.999305,0.998325,0.996899,0.995,0.9926,0.989743,0.986444,0.982724,0.9786,0.974084,0.969171,0.963857,0.958135,0.952,0.94545,0.938499,0.931163,0.923458,0.9154,0.907006,0.898277,0.889205,0.879782,0.87,0.859861,0.849392,0.838622,0.827581,0.8163,0.804795,0.793082,0.781192,0.769155,0.757,0.744754,0.732422,0.720004,0.707496,0.6949,0.682219,0.669472,0.656674,0.643845,0.631,0.618155,0.605314,0.592476,0.579638,0.5668,0.553961,0.541137,0.528353,0.515632,0.503,0.490469,0.47803,0.465678,0.453403,0.4412,0.42908,0.417036,0.405032,0.393032,0.381,0.368918,0.356827,0.344777,0.332818,0.321,0.309338,0.29785,0.286594,0.275625,0.265,0.254763,0.24489,0.235334,0.226053,0.217,0.208162,0.199549,0.191155,0.182974,0.175,0.167224,0.159646,0.152278,0.145126,0.1382,0.1315,0.125025,0.118779,0.112769,0.107,0.101476,0.0961886,0.091123,0.0862649,0.0816,0.0771206,0.0728255,0.0687101,0.0647698,0.061,0.0573962,0.053955,0.0506738,0.0475497,0.04458,0.0417587,0.039085,0.0365638,0.0342005,0.032,0.0299626,0.0280766,0.0263294,0.0247081,0.0232,0.0218008,0.0205011,0.0192811,0.0181207,0.017,0.0159038,0.0148372,0.0138107,0.0128348,0.01192,0.0110683,0.0102734,0.00953331,0.00884616,0.00821,0.00762378,0.00708542,0.00659148,0.00613848,0.005723,0.00534306,0.0049958,0.0046764,0.00438008,0.004102,0.00383845,0.0035891,0.00335422,0.00313409,0.002929,0.00273814,0.00255988,0.00239324,0.00223727,0.002091,0.00195359,0.00182458,0.00170358,0.00159019,0.001484,0.0013845,0.00129127,0.00120409,0.00112274,0.001047,0.00097659,0.000911109,0.000850133,0.000793238,0.00074,0.000690083,0.00064331,0.000599496,0.000558455,0.00052],
+[0.00645,0.00708322,0.00774549,0.00850115,0.00941454,0.01055,0.0119658,0.0136559,0.0155881,0.0177301,0.02005,0.0225114,0.0252029,0.0282797,0.031897,0.03621,0.0414377,0.0475037,0.0541199,0.060998,0.06785,0.0744863,0.0813616,0.0891536,0.0985405,0.1102,0.124613,0.141702,0.161303,0.183257,0.2074,0.233692,0.262611,0.294775,0.330799,0.3713,0.416209,0.465464,0.519695,0.57953,0.6456,0.718484,0.796713,0.877846,0.959439,1.03905,1.11537,1.1885,1.25812,1.32393,1.3856,1.44264,1.4948,1.54219,1.58488,1.62296,1.6564,1.6853,1.70987,1.73038,1.74706,1.76004,1.76962,1.77626,1.78043,1.7826,1.78297,1.7817,1.7792,1.77587,1.77211,1.76826,1.76404,1.75894,1.75247,1.7441,1.73356,1.72086,1.70594,1.68874,1.6692,1.64753,1.62341,1.59602,1.56453,1.5281,1.48611,1.43952,1.38988,1.33874,1.28764,1.23742,1.18782,1.13876,1.09015,1.0419,0.994198,0.947347,0.901453,0.856619,0.81295,0.770517,0.729445,0.689914,0.652105,0.6162,0.582329,0.550416,0.520338,0.491967,0.46518,0.439925,0.416184,0.393882,0.372946,0.3533,0.334858,0.317552,0.301337,0.286169,0.272,0.258817,0.246484,0.234772,0.223453,0.2123,0.201169,0.19012,0.179225,0.168561,0.1582,0.148138,0.138376,0.128994,0.120075,0.1117,0.103905,0.0966675,0.0899827,0.0838453,0.07825,0.073209,0.0686782,0.0645678,0.0607884,0.05725,0.0539044,0.0507466,0.0477528,0.0448986,0.04216,0.0395073,0.0369356,0.0344584,0.0320887,0.02984,0.0277118,0.0256944,0.0237872,0.0219892,0.0203,0.018718,0.0172404,0.0158636,0.0145846,0.0134,0.0123072,0.0113019,0.0103779,0.00952931,0.00875,0.0080352,0.0073816,0.0067854,0.0062428,0.00575,0.0053036,0.0048998,0.0045342,0.0042024,0.0039,0.0036232,0.0033706,0.0031414,0.0029348,0.00275,0.0025852,0.0024386,0.0023094,0.0021968,0.0021,0.00201773,0.0019482,0.0018898,0.00184093,0.0018,0.00176627,0.0017378,0.0017112,0.00168307,0.00165,0.00161013,0.0015644,0.0015136,0.00145853,0.0014,0.00133667,0.00127,0.001205,0.00114667,0.0011,0.0010688,0.0010494,0.0010356,0.0010212,0.001,0.00096864,0.00092992,0.00088688,0.00084256,0.0008,0.00076096,0.00072368,0.00068592,0.00064544,0.0006,0.000547867,0.0004916,0.0004354,0.000383467,0.00034,0.000307253,0.00028316,0.00026544,0.000251813,0.00024,0.000229547,0.00022064,0.00021196,0.000202187,0.00019,0.000174213,0.00015564,0.00013596,0.000116853,0.0001,8.61333e-05,7.46e-05,6.5e-05,5.69333e-05,5e-05,4.416e-05,3.948e-05,3.572e-05,3.264e-05,3e-05,2.76533e-05,2.556e-05,2.364e-05,2.18133e-05,2e-05,1.81333e-05,1.62e-05,1.42e-05,1.21333e-05,1e-05,7.73333e-06,5.4e-06,3.2e-06,1.33333e-06,2.11758e-22,-3.17637e-22,5.29396e-23,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]];
+
+</script>
+<script>
+// ---- color.js ----
+// Farbmathematik: Matrizen, XYZ/Lab, ΔE2000, Bradford, Weißpunkte, Kurven.
+const Color = (() => {
+  const D50 = [0.96422, 1.0, 0.82521];
+  const D65xy = [0.3127, 0.3290];
+
+  const mul = (A, B) => A.map((r, i) => [0, 1, 2].map(j => r[0] * B[0][j] + r[1] * B[1][j] + r[2] * B[2][j]));
+  const mulv = (A, v) => A.map(r => r[0] * v[0] + r[1] * v[1] + r[2] * v[2]);
+  const T = A => [0, 1, 2].map(i => [A[0][i], A[1][i], A[2][i]]);
+  function inv(m) {
+    const [a, b, c] = m[0], [d, e, f] = m[1], [g, h, i] = m[2];
+    const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+    const det = a * A + b * B + c * C;
+    if (Math.abs(det) < 1e-30) throw new Error('Matrix nicht invertierbar');
+    return [[A / det, -(b * i - c * h) / det, (b * f - c * e) / det],
+            [B / det, (a * i - c * g) / det, -(a * f - c * d) / det],
+            [C / det, -(a * h - b * g) / det, (a * e - b * d) / det]];
+  }
+  const cols = (c0, c1, c2) => [[c0[0], c1[0], c2[0]], [c0[1], c1[1], c2[1]], [c0[2], c1[2], c2[2]]];
+  const sub = (a, b) => a.map((x, i) => x - b[i]);
+  const scale = (a, s) => a.map(x => x * s);
+
+  const xy = XYZ => { const s = XYZ[0] + XYZ[1] + XYZ[2]; return s > 0 ? [XYZ[0] / s, XYZ[1] / s] : [0, 0]; };
+  const xyY2XYZ = (x, y, Y = 1) => [x * Y / y, Y, (1 - x - y) * Y / y];
+
+  // Farbtemperatur nach McCamy (Näherung, gut im Bereich 3000–10000 K)
+  function cct(XYZ) {
+    const [x, y] = xy(XYZ); const n = (x - 0.3320) / (0.1858 - y);
+    return 449 * n ** 3 + 3525 * n ** 2 + 6823.3 * n + 5520.33;
+  }
+  // Tageslichtkurve (CIE) für 4000–25000 K
+  function daylightXY(K) {
+    const t = K;
+    const x = t <= 7000
+      ? -4.6070e9 / t ** 3 + 2.9678e6 / t ** 2 + 0.09911e3 / t + 0.244063
+      : -2.0064e9 / t ** 3 + 1.9018e6 / t ** 2 + 0.24748e3 / t + 0.237040;
+    return [x, -3.000 * x * x + 2.870 * x - 0.275];
+  }
+
+  const BFD = [[0.8951, 0.2664, -0.1614], [-0.7502, 1.7135, 0.0367], [0.0389, -0.0685, 1.0296]];
+  function bradford(srcWhite, dstWhite) {
+    const s = mulv(BFD, srcWhite), d = mulv(BFD, dstWhite);
+    const D = [[d[0] / s[0], 0, 0], [0, d[1] / s[1], 0], [0, 0, d[2] / s[2]]];
+    return mul(inv(BFD), mul(D, BFD));
+  }
+
+  function lab(XYZ, white) {
+    const f = t => t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116;
+    const [fx, fy, fz] = [0, 1, 2].map(i => f(XYZ[i] / white[i]));
+    return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+  }
+
+  function dE2000(l1, l2) {
+    const [L1, a1, b1] = l1, [L2, a2, b2] = l2, rad = Math.PI / 180;
+    const C1 = Math.hypot(a1, b1), C2 = Math.hypot(a2, b2), Cm = (C1 + C2) / 2;
+    const G = 0.5 * (1 - Math.sqrt(Cm ** 7 / (Cm ** 7 + 25 ** 7)));
+    const a1p = a1 * (1 + G), a2p = a2 * (1 + G);
+    const C1p = Math.hypot(a1p, b1), C2p = Math.hypot(a2p, b2);
+    const h = (b, a) => { if (a === 0 && b === 0) return 0; const v = Math.atan2(b, a) / rad; return v < 0 ? v + 360 : v; };
+    const h1p = h(b1, a1p), h2p = h(b2, a2p);
+    const dLp = L2 - L1, dCp = C2p - C1p;
+    let dhp = 0;
+    if (C1p * C2p !== 0) { dhp = h2p - h1p; if (dhp > 180) dhp -= 360; else if (dhp < -180) dhp += 360; }
+    const dHp = 2 * Math.sqrt(C1p * C2p) * Math.sin(dhp / 2 * rad);
+    const Lpm = (L1 + L2) / 2, Cpm = (C1p + C2p) / 2;
+    let hpm = h1p + h2p;
+    if (C1p * C2p !== 0) { hpm = Math.abs(h1p - h2p) > 180 ? (h1p + h2p + (h1p + h2p < 360 ? 360 : -360)) / 2 : (h1p + h2p) / 2; }
+    const Tt = 1 - 0.17 * Math.cos((hpm - 30) * rad) + 0.24 * Math.cos(2 * hpm * rad) + 0.32 * Math.cos((3 * hpm + 6) * rad) - 0.20 * Math.cos((4 * hpm - 63) * rad);
+    const dTh = 30 * Math.exp(-(((hpm - 275) / 25) ** 2));
+    const Rc = 2 * Math.sqrt(Cpm ** 7 / (Cpm ** 7 + 25 ** 7));
+    const Sl = 1 + 0.015 * (Lpm - 50) ** 2 / Math.sqrt(20 + (Lpm - 50) ** 2), Sc = 1 + 0.045 * Cpm, Sh = 1 + 0.015 * Cpm * Tt;
+    const Rt = -Math.sin(2 * dTh * rad) * Rc;
+    return Math.sqrt((dLp / Sl) ** 2 + (dCp / Sc) ** 2 + (dHp / Sh) ** 2 + Rt * (dCp / Sc) * (dHp / Sh));
+  }
+
+  // sRGB (D65) → XYZ, Weiß Y = 1
+  const SRGB_M = [[0.4124564, 0.3575761, 0.1804375], [0.2126729, 0.7151522, 0.0721750], [0.0193339, 0.1191920, 0.9503041]];
+  const srgbEotf = v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  const srgb2XYZ = rgb => mulv(SRGB_M, rgb.map(srgbEotf));
+
+  // Monotone kubische Interpolation (Fritsch–Carlson) über Stützstellen xs (aufsteigend)
+  function monotoneSpline(xs, ys) {
+    const n = xs.length, d = [], m = new Array(n);
+    for (let i = 0; i < n - 1; i++) d.push((ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]));
+    m[0] = d[0]; m[n - 1] = d[n - 2];
+    for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+    for (let i = 0; i < n - 1; i++) {
+      if (d[i] === 0) { m[i] = m[i + 1] = 0; continue; }
+      const a = m[i] / d[i], b = m[i + 1] / d[i], s = a * a + b * b;
+      if (s > 9) { const t = 3 / Math.sqrt(s); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
+    }
+    return x => {
+      if (x <= xs[0]) return ys[0];
+      if (x >= xs[n - 1]) return ys[n - 1];
+      let i = 0; while (x > xs[i + 1]) i++;
+      const h = xs[i + 1] - xs[i], t = (x - xs[i]) / h, t2 = t * t, t3 = t2 * t;
+      return (2 * t3 - 3 * t2 + 1) * ys[i] + (t3 - 2 * t2 + t) * h * m[i] + (-2 * t3 + 3 * t2) * ys[i + 1] + (t3 - t2) * h * m[i + 1];
+    };
+  }
+  // Erzwingt eine steigende Folge (Pool Adjacent Violators)
+  function makeMonotone(ys) {
+    const blocks = ys.map(y => ({ v: y, n: 1 }));
+    for (let i = 0; i < blocks.length - 1;) {
+      if (blocks[i].v > blocks[i + 1].v) {
+        const a = blocks[i], b = blocks[i + 1];
+        blocks.splice(i, 2, { v: (a.v * a.n + b.v * b.n) / (a.n + b.n), n: a.n + b.n });
+        if (i > 0) i--;
+      } else i++;
+    }
+    return blocks.flatMap(b => new Array(b.n).fill(b.v));
+  }
+  // Umkehrfunktion einer steigenden Funktion f auf [0,1] (Bisektion)
+  function inverse(f, y) {
+    let lo = 0, hi = 1;
+    if (y <= f(0)) return 0; if (y >= f(1)) return 1;
+    for (let k = 0; k < 40; k++) { const mid = (lo + hi) / 2; if (f(mid) < y) lo = mid; else hi = mid; }
+    return (lo + hi) / 2;
+  }
+
+  return { D50, D65xy, mul, mulv, inv, T, cols, sub, scale, xy, xyY2XYZ, cct, daylightXY, bradford, lab, dE2000,
+           srgb2XYZ, srgbEotf, monotoneSpline, makeMonotone, inverse };
+})();
+
+</script>
+<script>
+// ---- i1d3.js ----
+// Treiber für X-Rite i1Display Pro / ColorMunki Display (i1d3-Familie) über WebHID.
+// Protokoll und Kalibrierverfahren nach ArgyllCMS spectro/i1d3.c (Graeme Gill, AGPL-3.0).
+const I1D3 = (() => {
+  const VID = 0x0765, PID = 0x5020, CLK = 12e6, SAT_HZ = 250000;
+  const CMD = { prodname: 0x0010, firmver: 0x0012, firmdate: 0x0013, locked: 0x0020,
+                freqmeas: 0x0100, periodmeas: 0x0200, readextee: 0x1200, getdiff: 0x9400,
+                lockchal: 0x9900, lockresp: 0x9a00 };
+  const KEYS = [
+    ['ColorMunki Display', 0xe01e6e0a, 0x257462de], ['i1Display Pro', 0xe9622e9f, 0x8d63e133],
+    ['i1Display Pro OEM', 0xcaa62b2c, 0x30815b61], ['NEC SpectraSensor Pro', 0xa9119479, 0x5b168761],
+    ['Quato Silver Haze 3', 0x160eb6ae, 0x14440e70], ['HP DreamColor', 0x291e41d7, 0x51937bdd],
+    ['Wacom', 0x1abfae03, 0xf25ac8e8], ['TPA', 0x828c43e9, 0xcbb8a8ed], ['Barco', 0xe8d1a980, 0xd146f7ad],
+    ['Crysta', 0x171ae295, 0x2e5c7664], ['ViewSonic', 0x64d8c546, 0x4b24b4a7],
+  ];
+
+  class DeviceError extends Error { constructor(msg, code) { super(msg); this.code = code; } }
+
+  function unlockResponse(k, c) {
+    const sc = new Uint8Array(8);
+    for (let i = 0; i < 8; i++) sc[i] = c[3] ^ c[35 + i];
+    const ci0 = ((sc[3] << 24) + (sc[0] << 16) + (sc[4] << 8) + sc[6]) >>> 0;
+    const ci1 = ((sc[1] << 24) + (sc[7] << 16) + (sc[2] << 8) + sc[5]) >>> 0;
+    const nk0 = (-k[0]) >>> 0, nk1 = (-k[1]) >>> 0;
+    const co = [(nk0 - ci1) >>> 0, (nk1 - ci0) >>> 0, Math.imul(ci1, nk0) >>> 0, Math.imul(ci0, nk1) >>> 0];
+    let sum = 0; for (let i = 0; i < 8; i++) sum += sc[i];
+    for (const v of [nk0, nk1]) sum += (v & 0xff) + (v >>> 8 & 0xff) + (v >>> 16 & 0xff) + (v >>> 24 & 0xff);
+    const s0 = sum & 0xff, s1 = (sum >> 8) & 0xff, b = (v, sh) => (v >>> sh) & 0xff;
+    const sr = [b(co[0], 16) + s0, b(co[2], 8) - s1, b(co[3], 0) + s1, b(co[1], 16) + s0, b(co[2], 16) - s1, b(co[3], 16) - s0,
+                b(co[1], 24) - s0, b(co[0], 0) - s1, b(co[3], 8) + s0, b(co[2], 24) - s1, b(co[0], 8) + s0, b(co[1], 8) - s1,
+                b(co[1], 0) + s1, b(co[3], 24) + s1, b(co[2], 0) + s0, b(co[0], 24) - s0].map(x => x & 0xff);
+    const r = new Uint8Array(64);
+    for (let i = 0; i < 16; i++) r[24 + i] = c[2] ^ sr[i];
+    return r;
+  }
+
+  // Integration über 380–730 nm (1 nm) wie Argylls xsp2cie, Emission in mW → cd/m²
+  const integrate = (a, b) => { let s = 0; for (let i = 0; i < 351; i++) s += a[i] * b[i]; return s; };
+
+  // Kalibriermatrix Sensor-Hz → XYZ aus Spektralproben (Least Squares, wie i1d3_comp_calmat)
+  function calMatrix(sens, samples) {
+    const X = samples.map(s => [0, 1, 2].map(j => 0.683002 * integrate(s, CMF_1931[j])));
+    const R = samples.map(s => [0, 1, 2].map(j => integrate(s, sens[j])));
+    const XtR = [0, 1, 2].map(i => [0, 1, 2].map(j => X.reduce((a, x, k) => a + x[i] * R[k][j], 0)));
+    const RtR = [0, 1, 2].map(i => [0, 1, 2].map(j => R.reduce((a, r) => a + r[i] * r[j], 0)));
+    return Color.mul(XtR, Color.inv(RtR));
+  }
+
+  // .ccss (CGATS) einlesen und auf 380–730 nm / 1 nm umrechnen
+  function parseCCSS(text) {
+    const kw = k => { const m = text.match(new RegExp('^\\s*' + k + '\\s+"?([^"\\n]+)"?', 'm')); return m ? m[1].trim() : null; };
+    const start = parseFloat(kw('SPECTRAL_START_NM')), end = parseFloat(kw('SPECTRAL_END_NM')), bands = parseInt(kw('SPECTRAL_BANDS'));
+    const fmt = text.match(/BEGIN_DATA_FORMAT([\s\S]*?)END_DATA_FORMAT/)[1].trim().split(/\s+/);
+    const rows = text.match(/BEGIN_DATA\s([\s\S]*?)END_DATA/)[1].trim().split('\n').map(l => l.trim().split(/\s+/));
+    const specIdx = fmt.map((f, i) => f.startsWith('SPEC_') ? i : -1).filter(i => i >= 0);
+    if (!bands || specIdx.length !== bands) throw new Error('CCSS-Datei unvollständig');
+    const step = (end - start) / (bands - 1);
+    const samples = rows.filter(r => r.length >= fmt.length).map(r => {
+      const v = specIdx.map(i => parseFloat(r[i]));
+      return Array.from({ length: 351 }, (_, i) => {
+        const wl = 380 + i, p = (wl - start) / step;
+        if (p <= 0) return wl < start - step ? 0 : v[0];
+        if (p >= bands - 1) return wl > end + step ? 0 : v[bands - 1];
+        const k = Math.floor(p); return v[k] + (v[k + 1] - v[k]) * (p - k);
+      });
+    });
+    return { name: kw('DISPLAY') || kw('DESCRIPTOR') || 'CCSS', tech: kw('TECHNOLOGY') || '', samples };
+  }
+
+  class Device {
+    constructor() { this.dev = null; this.pending = null; this.queue = Promise.resolve(); this.reportIds = false; this.log = () => {}; }
+
+    static supported() { return 'hid' in navigator; }
+
+    async connect() {
+      let list = (await navigator.hid.getDevices()).filter(d => d.vendorId === VID && d.productId === PID);
+      if (!list.length) list = await navigator.hid.requestDevice({ filters: [{ vendorId: VID, productId: PID }] });
+      if (!list.length) throw new Error('Kein Messgerät ausgewählt.');
+      this.dev = list[0];
+      if (!this.dev.opened) await this.dev.open();
+      this.reportIds = this.dev.collections.some(c => c.outputReports?.some(r => r.reportId !== 0));
+      this.dev.addEventListener('inputreport', e => {
+        let d = new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength);
+        if (this.reportIds) { const x = new Uint8Array(d.length + 1); x[0] = e.reportId; x.set(d, 1); d = x; }
+        if (this.pending) this.pending(d);
+      });
+      this.name = this.str(await this.cmd(CMD.prodname));
+      this.firmware = this.str(await this.cmd(CMD.firmver)) + ' (' + this.str(await this.cmd(CMD.firmdate)) + ')';
+      if (await this.isLocked()) await this.unlock();
+      await this.readCalibration();
+      this.setSamples(null);
+      return this;
+    }
+
+    str(d) { return new TextDecoder().decode(d.slice(2, 34)).replace(/\0.*$/s, '').trim(); }
+
+    // Ein Befehl/Antwort-Austausch, seriell abgearbeitet
+    cmd(cc, payload = new Uint8Array(64), timeout = 3000) {
+      const run = () => new Promise(async (resolve, reject) => {
+        const buf = new Uint8Array(64); buf.set(payload.slice(0, 64));
+        const major = (cc >> 8) & 0xff; buf[0] = major; if (major === 0) buf[1] = cc & 0xff;
+        const t = setTimeout(() => { this.pending = null; reject(new DeviceError('Messgerät antwortet nicht', 'timeout')); }, timeout);
+        this.pending = d => {
+          clearTimeout(t); this.pending = null;
+          if (d[0] !== 0) return reject(new DeviceError('Gerätefehler 0x' + d[0].toString(16), d[0]));
+          resolve(d);
+        };
+        try { if (this.reportIds) await this.dev.sendReport(buf[0], buf.slice(1)); else await this.dev.sendReport(0, buf); }
+        catch (e) { clearTimeout(t); this.pending = null; reject(e); }
+      });
+      const p = this.queue.then(run, run); this.queue = p.catch(() => {}); return p;
+    }
+
+    async isLocked() { const d = await this.cmd(CMD.locked); return !(d[2] !== 0 || d[3] === 0); }
+
+    async unlock() {
+      for (const [label, k0, k1] of KEYS) {
+        const chal = await this.cmd(CMD.lockchal);
+        const resp = await this.cmd(CMD.lockresp, unlockResponse([k0, k1], chal));
+        if (resp[2] === 0x77 && !(await this.isLocked())) { this.variant = label; this.log('Entsperrt: ' + label); return; }
+      }
+      throw new Error('Messgerät ließ sich nicht entsperren.');
+    }
+
+    async readCalibration() {
+      const ee = new Uint8Array(8192);
+      for (let addr = 0; addr < 8192; addr += 59) {
+        const len = Math.min(59, 8192 - addr), p = new Uint8Array(64);
+        p[1] = addr >> 8; p[2] = addr & 0xff; p[3] = len;
+        const d = await this.cmd(CMD.readextee, p);
+        ee.set(d.slice(5, 5 + len), addr);
+      }
+      const dv = new DataView(ee.buffer);
+      this.sens = [0, 1, 2].map(j => Array.from({ length: 351 }, (_, i) => dv.getFloat32(0x26 + (j * 351 + i) * 4, true) / 1000));
+      if (!this.sens.every(s => s.every(Number.isFinite)) || Math.max(...this.sens[1]) <= 0)
+        throw new Error('Sensordaten im Gerät nicht lesbar.');
+    }
+
+    // samples = null → Standard (Sensorkurven selbst, „MIbLSr“ wie ArgyllCMS), sonst Spektren aus .ccss
+    setSamples(samples) { this.matrix = calMatrix(this.sens, samples && samples.length >= 3 ? samples : this.sens); }
+
+    async diffuserOpen() { const d = await this.cmd(CMD.getdiff); return d[1] !== 0; }
+
+    async freqMeasure(sec) {
+      const clks = Math.round(sec * CLK), p = new Uint8Array(64);
+      p[1] = clks & 0xff; p[2] = clks >> 8 & 0xff; p[3] = clks >> 16 & 0xff; p[4] = clks >>> 24 & 0xff;
+      const d = await this.cmd(CMD.freqmeas, p, sec * 1000 + 3000);
+      const t = clks / CLK, u = o => (d[o] | d[o + 1] << 8 | d[o + 2] << 16 | d[o + 3] << 24) >>> 0;
+      return { counts: [u(2), u(6), u(10)], hz: [u(2), u(6), u(10)].map(c => 0.5 * (c + 0.5) / t) };
+    }
+
+    async periodMeasure(edgec, mask) {
+      const p = new Uint8Array(64);
+      for (let i = 0; i < 3; i++) { p[1 + 2 * i] = edgec[i] & 0xff; p[2 + 2 * i] = edgec[i] >> 8; }
+      p[7] = mask;
+      try {
+        const d = await this.cmd(CMD.periodmeas, p, 25000);
+        const u = o => (d[o] | d[o + 1] << 8 | d[o + 2] << 16 | d[o + 3] << 24) >>> 0;
+        return [u(2), u(6), u(10)];
+      } catch (e) { if (e.code === 0x83) return [0, 0, 0]; throw e; }
+    }
+
+    // Adaptive Messung: Frequenzmessung, bei dunklen Feldern Periodenmessung (wie ArgyllCMS)
+    async measureRaw() {
+      const T = 0.2, f = await this.freqMeasure(T), hz = f.hz.slice();
+      if (hz.some(h => h > SAT_HZ)) throw new Error('Zu hell für das Messgerät.');
+      let mask = 0; const edgec = [0, 0, 0];
+      for (let i = 0; i < 3; i++) {
+        if (f.counts[i] < 400) {
+          mask |= 1 << i;
+          const expected = f.counts[i] / T * 0.6;   // Kanten in ca. 0,6 s
+          edgec[i] = Math.max(2, Math.min(65534, 2 * Math.round(expected / 2)));
+        }
+      }
+      if (mask) {
+        const per = await this.periodMeasure(edgec, mask);
+        for (let i = 0; i < 3; i++) if (mask & (1 << i)) hz[i] = per[i] > 0 ? CLK * 0.5 * edgec[i] / per[i] : 0;
+      }
+      return hz;
+    }
+
+    async measureXYZ() {
+      const hz = await this.measureRaw();
+      return { hz, XYZ: Color.mulv(this.matrix, hz) };
+    }
+  }
+
+  return { Device, parseCCSS, calMatrix, unlockResponse, supported: Device.supported };
+})();
+
+</script>
+<script>
+// ---- calib.js ----
+// Kalibrier- und Profilmathematik (rein rechnerisch, ohne Gerät testbar).
+const Calib = (() => {
+  const C = Color;
+
+  // Graustufen für Kalibrierung und Profilierung
+  const RAMP = [0, 0.02, 0.04, 0.06, 0.08, 0.1, 0.125, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6,
+                0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1];
+
+  const TRC = {
+    'gamma22': x => x ** 2.2,
+    'gamma24': x => x ** 2.4,
+    'srgb': x => C.srgbEotf(x),
+    'gamma18': x => x ** 1.8,
+  };
+
+  // Modell des Monitors aus Messungen: Schwarz K, Primärfarben R/G/B, Graurampe
+  // Liefert pro Kanal die lineare Antwort lin_c(v) in Einheiten, in denen Weiß = (1,1,1) ist.
+  function channelModel(m) {
+    const K = m.black, M0 = C.cols(C.sub(m.red, K), C.sub(m.green, K), C.sub(m.blue, K));
+    const iM0 = C.inv(M0);
+    const W = m.ramp[m.ramp.length - 1].XYZ;
+    const w = C.mulv(iM0, C.sub(W, K));         // Kanalanteile von Weiß
+    const M = C.mul(M0, [[w[0], 0, 0], [0, w[1], 0], [0, 0, w[2]]]);  // normiert: M·(1,1,1) = W − K
+    const iM = C.inv(M);
+    const vs = m.ramp.map(p => p.v);
+    const lin = [0, 1, 2].map(c => {
+      const raw = m.ramp.map(p => C.mulv(iM, C.sub(p.XYZ, K))[c]);
+      raw[0] = 0; raw[raw.length - 1] = 1;
+      return C.makeMonotone(raw.map(x => Math.max(0, Math.min(1, x))));
+    });
+    const fn = lin.map(ys => C.monotoneSpline(vs, ys));
+    return { K, W, M, iM, vs, lin, fn };
+  }
+
+  // Ziel-Weiß in Kanaleinheiten: höchste Helligkeit, bei der kein Kanal über 1 muss
+  function whiteTarget(model, targetXY) {
+    if (!targetXY) return { t: [1, 1, 1], Y: model.W[1] - model.K[1] };
+    const d = C.mulv(model.iM, C.xyY2XYZ(targetXY[0], targetXY[1], 1));
+    if (d.some(x => x <= 0)) throw new Error('Ziel-Weißpunkt liegt außerhalb dessen, was der Monitor darstellen kann.');
+    const k = 1 / Math.max(...d);
+    return { t: d.map(x => x * k), Y: k };
+  }
+
+  // Kalibrierkurven (VCGT) mit n Stützstellen: vcgt_c(x) = lin_c⁻¹( t_c · trc(x) )
+  function buildVCGT(model, opts, n = 256) {
+    const trc = TRC[opts.trc] || TRC.gamma22;
+    const wt = whiteTarget(model, opts.whiteXY);
+    const curves = [0, 1, 2].map(c => Float64Array.from({ length: n }, (_, i) => {
+      const x = i / (n - 1);
+      return C.inverse(model.fn[c], wt.t[c] * trc(x));
+    }));
+    for (const cv of curves) { cv[0] = 0; for (let i = 1; i < n; i++) cv[i] = Math.max(cv[i], cv[i - 1]); }
+    return { curves, white: wt };
+  }
+
+  const applyCurve = (cv, x) => { const p = x * (cv.length - 1), i = Math.min(cv.length - 2, Math.floor(p)); return cv[i] + (cv[i + 1] - cv[i]) * (p - i); };
+  const applyVCGT = (vcgt, rgb) => rgb.map((x, c) => applyCurve(vcgt.curves[c], x));
+
+  // Matrix/Kurven-Profil aus Messungen durch die Kalibrierkurven
+  // XYZ(v) = M·(lin(v) + kb), damit Schwarz und Weiß exakt stimmen.
+  function buildProfile(m) {
+    const model = channelModel(m);
+    const kb = C.mulv(model.iM, model.K).map(x => Math.max(0, x));
+    const colorants = [0, 1, 2].map(c => [0, 1, 2].map(r => model.M[r][c] * (1 + kb[c])));
+    const trc = [0, 1, 2].map(c => (v => (model.fn[c](v) + kb[c]) / (1 + kb[c])));
+    const Wabs = model.W, Yw = Wabs[1];
+    const chad = C.bradford(C.scale(Wabs, 1 / Yw), C.D50);
+    // relativ zu Weiß (Y=1) und nach D50 adaptiert
+    const colD50 = colorants.map(col => C.mulv(chad, C.scale(col, 1 / Yw)));
+    return { model, kb, colorants, colD50, trc, chad, white: C.scale(Wabs, 1 / Yw), luminance: Yw, blackY: model.K[1] };
+  }
+
+  // Erwarteter XYZ-Wert (absolut) für Geräte-RGB laut Profil
+  function profileForward(p, rgb) {
+    const l = rgb.map((v, c) => p.trc[c](v));
+    return [0, 1, 2].map(r => p.colorants[0][r] * l[0] + p.colorants[1][r] * l[1] + p.colorants[2][r] * l[2]);
+  }
+
+  // Geräte-RGB für einen absoluten Ziel-XYZ-Wert (relativ farbmetrisch, geclippt)
+  function profileInverse(p, XYZ) {
+    const M = C.cols(p.colorants[0], p.colorants[1], p.colorants[2]);
+    const l = C.mulv(C.inv(M), XYZ);
+    const clipped = l.some(x => x < -0.01 || x > 1.01);
+    const rgb = l.map((x, c) => C.inverse(p.trc[c], Math.max(0, Math.min(1, x))));
+    return { rgb, clipped };
+  }
+
+  // Testfarben für die Prüfung (sRGB-Werte, 8 Bit)
+  const VERIFY = [
+    ['Weiß', 255, 255, 255], ['Grau 80 %', 204, 204, 204], ['Grau 60 %', 153, 153, 153], ['Grau 40 %', 102, 102, 102],
+    ['Grau 20 %', 51, 51, 51], ['Grau 10 %', 26, 26, 26], ['Hautton dunkel', 115, 82, 68], ['Hautton hell', 194, 150, 130],
+    ['Himmelblau', 98, 122, 157], ['Blattgrün', 87, 108, 67], ['Blaublüte', 133, 128, 177], ['Türkis', 103, 189, 170],
+    ['Orange', 214, 126, 44], ['Purpurblau', 80, 91, 166], ['Rosa', 193, 90, 99], ['Violett', 94, 60, 108],
+    ['Gelbgrün', 157, 188, 64], ['Orangegelb', 224, 163, 46], ['Rot', 175, 54, 60], ['Grün', 70, 148, 73],
+    ['Blau', 56, 61, 150], ['Gelb', 231, 199, 31], ['Magenta', 187, 86, 149], ['Cyan', 8, 133, 161],
+  ];
+
+  // Zielwert einer sRGB-Farbe auf diesem Monitor: sRGB-Weiß wird auf das Monitorweiß gelegt
+  function verifyTarget(p, srgb) {
+    const XYZd65 = C.srgb2XYZ(srgb.map(v => v / 255));
+    const toW = C.bradford(C.xyY2XYZ(0.3127, 0.3290, 1), p.white);
+    return C.scale(C.mulv(toW, XYZd65), p.luminance);
+  }
+
+  // ΔE2000 zwischen zwei absoluten XYZ-Werten, bewertet relativ zum Monitorweiß (D50-adaptiert)
+  function deltaE(p, XYZa, XYZb) {
+    const toLab = X => C.lab(C.mulv(p.chad, C.scale(X, 1 / p.luminance)), C.D50);
+    return C.dE2000(toLab(XYZa), toLab(XYZb));
+  }
+
+  // Effektives Gamma aus der Graurampe (Mittel über 10–90 %)
+  function effectiveGamma(m) {
+    const K = m.black[1], W = m.ramp[m.ramp.length - 1].XYZ[1];
+    const g = m.ramp.filter(p => p.v >= 0.1 && p.v <= 0.9).map(p => Math.log(Math.max(1e-6, (p.XYZ[1] - K) / (W - K))) / Math.log(p.v));
+    return g.reduce((a, b) => a + b, 0) / g.length;
+  }
+
+  return { RAMP, TRC, channelModel, whiteTarget, buildVCGT, applyVCGT, applyCurve, buildProfile, profileForward, profileInverse,
+           VERIFY, verifyTarget, deltaE, effectiveGamma };
+})();
+
+</script>
+<script>
+// ---- icc.js ----
+// ICC-Profil v2.2 für Monitore (Matrix + Kurven, mit vcgt-Kalibrierkurven, chad und lumi).
+const ICC = (() => {
+  const enc = s => Array.from(s, ch => ch.charCodeAt(0) & 0x7f);
+  const s15 = v => { const x = Math.round(v * 65536); return [(x >> 24) & 0xff, (x >> 16) & 0xff, (x >> 8) & 0xff, x & 0xff]; };
+  const u32 = v => [(v >>> 24) & 0xff, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff];
+  const u16 = v => [(v >> 8) & 0xff, v & 0xff];
+  const sig = s => enc(s.padEnd(4, ' ').slice(0, 4));
+
+  const tagXYZ = XYZ => [...sig('XYZ '), 0, 0, 0, 0, ...XYZ.flatMap(s15)];
+  const tagText = t => [...sig('text'), 0, 0, 0, 0, ...enc(t), 0];
+  const tagDesc = t => {
+    const a = enc(t);
+    return [...sig('desc'), 0, 0, 0, 0, ...u32(a.length + 1), ...a, 0,
+            0, 0, 0, 0, 0, 0, 0, 0,            // Unicode: Sprache, Anzahl 0
+            0, 0, 0, ...new Array(67).fill(0)]; // ScriptCode: Code, Anzahl 0, 67 Bytes
+  };
+  const tagCurv = (f, n = 1024) => [...sig('curv'), 0, 0, 0, 0, ...u32(n),
+    ...Array.from({ length: n }, (_, i) => u16(Math.round(Math.max(0, Math.min(1, f(i / (n - 1)))) * 65535))).flat()];
+  const tagSf32 = M => [...sig('sf32'), 0, 0, 0, 0, ...M.flat().flatMap(s15)];
+  const tagVcgt = curves => [...sig('vcgt'), 0, 0, 0, 0, ...u32(0), ...u16(3), ...u16(curves[0].length), ...u16(2),
+    ...curves.flatMap(cv => Array.from(cv, v => u16(Math.round(Math.max(0, Math.min(1, v)) * 65535))).flat())];
+
+  // profile: Ergebnis von Calib.buildProfile, vcgt: Ergebnis von Calib.buildVCGT
+  function build({ description, copyright, profile, vcgt }) {
+    const tags = [
+      ['desc', tagDesc(description)],
+      ['cprt', tagText(copyright)],
+      ['wtpt', tagXYZ(profile.white)],
+      ['lumi', tagXYZ([0, profile.luminance, 0])],
+      ['rXYZ', tagXYZ(profile.colD50[0])],
+      ['gXYZ', tagXYZ(profile.colD50[1])],
+      ['bXYZ', tagXYZ(profile.colD50[2])],
+      ['rTRC', tagCurv(profile.trc[0])],
+      ['gTRC', tagCurv(profile.trc[1])],
+      ['bTRC', tagCurv(profile.trc[2])],
+      ['chad', tagSf32(profile.chad)],
+    ];
+    if (vcgt) tags.push(['vcgt', tagVcgt(vcgt.curves)]);
+
+    const pad4 = a => { while (a.length % 4) a.push(0); return a; };
+    let offset = 128 + 4 + 12 * tags.length;
+    const table = [], data = [];
+    for (const [s, body] of tags) {
+      pad4(body);
+      table.push(...sig(s), ...u32(offset), ...u32(body.length));
+      data.push(...body); offset += body.length;
+    }
+    const size = offset;
+    const d = new Date();
+    const header = [
+      ...u32(size), ...sig('NIOc'), 0x02, 0x20, 0, 0, ...sig('mntr'), ...sig('RGB '), ...sig('XYZ '),
+      ...u16(d.getUTCFullYear()), ...u16(d.getUTCMonth() + 1), ...u16(d.getUTCDate()),
+      ...u16(d.getUTCHours()), ...u16(d.getUTCMinutes()), ...u16(d.getUTCSeconds()),
+      ...sig('acsp'), ...sig('APPL'), ...u32(0), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // Flags, Hersteller, Modell, Attribute
+      ...u32(0),                                   // Rendering Intent: perzeptiv
+      ...[0.9642, 1.0, 0.8249].flatMap(s15),       // PCS-Lichtart D50
+      ...sig('NIOc'),                              // Ersteller
+    ];
+    while (header.length < 128) header.push(0);
+    return new Uint8Array([...header, ...u32(tags.length), ...table, ...data]);
+  }
+
+  return { build };
+})();
+
+</script>
+<script>
+// ---- app.js ----
+// Oberfläche und Messablauf
+(() => {
+  const $ = id => document.getElementById(id);
+  const C = Color;
+  const logEl = $('log');
+  const log = m => { logEl.textContent += new Date().toLocaleTimeString() + '  ' + m + '\n'; logEl.scrollTop = 1e9; };
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const fmt = (v, d = 1) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+
+  let dev = null, ccss = null, abort = false, result = null;
+
+  // Betriebssystem-Reiter
+  const isWin = /Win/.test(navigator.userAgentData?.platform || navigator.platform);
+  function setOS(os) {
+    document.querySelectorAll('[data-for]').forEach(e => e.hidden = e.dataset.for !== os);
+    document.querySelectorAll('[data-os]').forEach(b => b.classList.toggle('on', b.dataset.os === os));
+  }
+  document.querySelectorAll('[data-os]').forEach(b => b.onclick = () => setOS(b.dataset.os));
+  setOS(isWin ? 'win' : 'mac');
+
+  if (!I1D3.supported()) { $('unsupported').hidden = false; $('btnConnect').disabled = true; }
+
+  const enable = (...ids) => ids.forEach(id => $(id).classList.remove('off'));
+  const done = id => $(id).classList.add('done');
+
+  // ---------- Gerät ----------
+  $('btnConnect').onclick = async () => {
+    $('devStatus').textContent = 'Verbinde und lese Sensordaten …';
+    try {
+      dev = new I1D3.Device(); dev.log = log;
+      await dev.connect();
+      log(`Gerät: ${dev.name}, Firmware ${dev.firmware}, ${dev.variant || 'bereits entsperrt'}`);
+      $('devStatus').innerHTML = `<span class="ok">✔ ${dev.name} bereit</span> <span class="note">Firmware ${dev.firmware}</span>`;
+      done('s1'); done('s2'); enable('s3', 's4', 's5');
+    } catch (e) {
+      log('Verbindung: ' + e.message);
+      $('devStatus').innerHTML = `<span class="bad">✘ ${e.message}</span>`;
+    }
+  };
+
+  $('ccssMode').onchange = () => {
+    if ($('ccssMode').value === 'file') $('ccssFile').click();
+    else { ccss = null; $('ccssInfo').textContent = ''; dev?.setSamples(null); }
+  };
+  $('ccssFile').onchange = async () => {
+    const f = $('ccssFile').files[0]; if (!f) return;
+    try {
+      ccss = I1D3.parseCCSS(await f.text());
+      dev?.setSamples(ccss.samples);
+      $('ccssInfo').innerHTML = `<span class="ok">✔</span> ${ccss.name} ${ccss.tech ? '(' + ccss.tech + ')' : ''}, ${ccss.samples.length} Spektren`;
+      log('Spektralkorrektur geladen: ' + f.name);
+    } catch (e) { $('ccssInfo').innerHTML = `<span class="bad">✘ ${e.message}</span>`; $('ccssMode').value = 'std'; ccss = null; }
+  };
+
+  function targetXY() {
+    const v = $('whitept').value;
+    return v === 'native' ? null : v === '6500' ? C.D65xy : C.daylightXY(+v);
+  }
+
+  // ---------- Messfeld ----------
+  const overlay = $('overlay'), patch = $('patch');
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') abort = true; });
+  let wakeLock = null;
+  async function showOverlay() {
+    abort = false;
+    overlay.className = $('patchMode').value; overlay.style.display = 'block';
+    try { await document.documentElement.requestFullscreen(); } catch {}
+    try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
+    await sleep(600);
+  }
+  async function hideOverlay() {
+    overlay.style.display = 'none';
+    if (document.fullscreenElement) try { await document.exitFullscreen(); } catch {}
+    try { await wakeLock?.release(); } catch {}
+  }
+  const to8 = v => Math.max(0, Math.min(255, Math.round(v * 255)));
+  let lastColor = null;
+  async function measurePatch(rgb, label, css) {
+    if (abort) throw new Error('Abgebrochen');
+    const c = rgb.map(to8);
+    patch.style.background = css || `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
+    $('ovInfo').textContent = label || '';
+    const big = lastColor === null || Math.abs(c.reduce((a, b) => a + b) - lastColor) > 300;
+    await sleep(big ? 1200 : 500);
+    lastColor = c.reduce((a, b) => a + b);
+    const r = await dev.measureXYZ();
+    if (abort) throw new Error('Abgebrochen');
+    return r.XYZ;
+  }
+
+  // Prüft, ob der Browser die Messfarben über ein Monitorprofil umrechnet.
+  // Bei sRGB-Systemprofil landen sRGB-Rot und Display-P3-Rot beide auf vollem Geräterot.
+  // Ist ein Wide-Gamut-Profil aktiv, ist sRGB-Rot deutlich weniger gesättigt als P3-Rot.
+  async function checkColorManagement() {
+    let worst = 0;
+    for (const [rgb, css] of [[[1, 0, 0], 'color(display-p3 1 0 0)'], [[0, 1, 0], 'color(display-p3 0 1 0)']]) {
+      const a = await measurePatch(rgb, 'Prüfe Farbverwaltung'), b = await measurePatch(rgb, 'Prüfe Farbverwaltung', css);
+      const [xa, ya] = C.xy(a), [xb, yb] = C.xy(b);
+      worst = Math.max(worst, Math.hypot(xa - xb, ya - yb), Math.abs(a[1] - b[1]) / Math.max(b[1], 1e-6) * 0.1);
+    }
+    log('Farbverwaltungs-Test: Abweichung ' + worst.toFixed(4));
+    if (worst > 0.004) throw new Error('Der Browser rechnet die Messfarben über das aktive Monitorprofil um. Bitte für die Messung das Systemprofil auf „sRGB IEC61966-2.1“ stellen (siehe Schritt 1) und erneut starten.');
+  }
+
+  async function measureSet(transform, progress) {
+    const m = { black: null, red: null, green: null, blue: null, ramp: [] };
+    const list = [['black', [0, 0, 0]], ['red', [1, 0, 0]], ['green', [0, 1, 0]], ['blue', [0, 0, 1]],
+                  ...Calib.RAMP.map(v => ['ramp', [v, v, v], v])];
+    for (const [k, rgb, v] of list) {
+      const XYZ = await measurePatch(transform(rgb), k === 'ramp' ? `Grau ${Math.round(v * 100)} %` : k);
+      if (k === 'ramp') m.ramp.push({ v, XYZ }); else m[k] = XYZ;
+      progress();
+    }
+    return m;
+  }
+
+  // ---------- Vorab einstellen ----------
+  $('btnAdjust').onclick = async () => {
+    if (!dev) return;
+    if (await dev.diffuserOpen()) return alertMsg('s4', 'Bitte den Diffusor (Umgebungslicht-Kappe) vom Sensor wegdrehen.');
+    await showOverlay();
+    const panel = document.createElement('div');
+    panel.style.cssText = 'position:absolute;right:20px;bottom:20px;width:380px;background:#111;color:#ddd;padding:14px 16px;border-radius:10px;font:14px system-ui;cursor:default';
+    overlay.appendChild(panel);
+    try {
+      panel.textContent = 'Messe Schwarz und Grundfarben …';
+      const K = await measurePatch([0, 0, 0]), R = await measurePatch([1, 0, 0]), G = await measurePatch([0, 1, 0]), B = await measurePatch([0, 0, 1]);
+      const iM0 = C.inv(C.cols(C.sub(R, K), C.sub(G, K), C.sub(B, K)));
+      const txy = targetXY();
+      while (!abort) {
+        const W = await measurePatch([1, 1, 1], '');
+        const l = C.mulv(iM0, C.sub(W, K));
+        const t = txy ? C.mulv(iM0, C.xyY2XYZ(txy[0], txy[1], 1)) : l;
+        const ratio = l.map((x, i) => x / t[i]), mean = (ratio[0] + ratio[1] + ratio[2]) / 3;
+        const dev3 = ratio.map(r => (r / mean - 1) * 100);
+        const [x, y] = C.xy(W);
+        panel.innerHTML = `<div style="display:flex;justify-content:space-between"><b style="font-size:22px">${fmt(W[1], 0)} cd/m²</b><span>${fmt(C.cct(W), 0)} K · x ${fmt(x, 4)} y ${fmt(y, 4)}</span></div>
+          <div class="bars">${['Rot', 'Grün', 'Blau'].map((n, i) => {
+            const d = Math.max(-20, Math.min(20, dev3[i])), w = Math.abs(d) / 20 * 50;
+            const col = ['#ef4444', '#22c55e', '#3b82f6'][i];
+            return `<span>${n}</span><div class="bar"><i style="background:${col};${d >= 0 ? 'left:50%' : 'right:50%'};width:${w}%"></i></div><span>${d >= 0 ? '+' : ''}${fmt(dev3[i])} %</span>`;
+          }).join('')}</div>
+          <div class="note">Ziel: alle Balken in der Mitte (±1 %). ${txy ? '' : 'Weißpunkt „nativ“: nur Helligkeit einstellen.'} Esc beendet.</div>`;
+      }
+      done('s4');
+    } catch (e) { if (e.message !== 'Abgebrochen') log('Einstellen: ' + e.message); }
+    finally { panel.remove(); await hideOverlay(); }
+  };
+
+  function alertMsg(sec, msg) { const el = $(sec).querySelector('.status') || $(sec); const d = document.createElement('div'); d.className = 'warn'; d.textContent = msg; el.appendChild(d); setTimeout(() => d.remove(), 8000); }
+
+  // Signalton (Web Audio): ok = zwei steigende Töne, Fehler = tiefer Ton
+  let audio = null;
+  const primeAudio = () => { try { audio = audio || new AudioContext(); audio.resume(); } catch {} };
+  function beep(ok = true) {
+    if (!audio) return;
+    const notes = ok ? [[880, 0], [1320, 0.18]] : [[330, 0], [247, 0.25]];
+    for (const [f, t0] of notes) {
+      const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + t0;
+      o.frequency.value = f; o.connect(g); g.connect(audio.destination);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.3, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+      o.start(t); o.stop(t + 0.4);
+    }
+  }
+
+  // ---------- Kalibrieren ----------
+  $('btnRun').onclick = async () => {
+    if (!dev) return;
+    if (await dev.diffuserOpen()) return alertMsg('s5', 'Bitte den Diffusor (Umgebungslicht-Kappe) vom Sensor wegdrehen.');
+    primeAudio();
+    const opts = { whiteXY: targetXY(), trc: $('trc').value };
+    const total = 2 * (4 + Calib.RAMP.length) + Calib.VERIFY.length + 4;
+    let n = 0; const prog = $('prog'); prog.hidden = false; prog.value = 0;
+    const step = () => { prog.value = ++n / total; };
+    $('runStatus').textContent = 'Messe …';
+    await showOverlay(); lastColor = null;
+    try {
+      await checkColorManagement();
+      log('Durchgang 1: Monitor im Ausgangszustand');
+      const m1 = await measureSet(rgb => rgb, step);
+      const model = Calib.channelModel(m1);
+      const vcgt = Calib.buildVCGT(model, opts);
+      log(`Ausgangszustand: ${fmt(model.W[1])} cd/m², ${fmt(C.cct(model.W), 0)} K, Gamma ${fmt(Calib.effectiveGamma(m1), 2)}`);
+
+      log('Durchgang 2: mit Kalibrierkurven');
+      const m2 = await measureSet(rgb => Calib.applyVCGT(vcgt, rgb), step);
+      const profile = Calib.buildProfile(m2);
+
+      log('Prüfung mit Testfarben');
+      const verify = [];
+      for (const [name, r, g, b] of Calib.VERIFY) {
+        const target = Calib.verifyTarget(profile, [r, g, b]);
+        const inv = Calib.profileInverse(profile, target);
+        const XYZ = await measurePatch(Calib.applyVCGT(vcgt, inv.rgb), name);
+        const expected = Calib.profileForward(profile, inv.rgb);
+        verify.push({ name, srgb: [r, g, b], dE: Calib.deltaE(profile, expected, XYZ), dEtarget: Calib.deltaE(profile, target, XYZ), clipped: inv.clipped });
+        step();
+      }
+      await hideOverlay();
+      result = { date: new Date().toISOString(), device: { name: dev.name, firmware: dev.firmware, ccss: ccss?.name || null },
+                 settings: { white: $('whitept').value, trc: opts.trc, patch: $('patchMode').value },
+                 m1, m2, vcgt: vcgt.curves.map(c => Array.from(c)), profile, vcgtObj: vcgt, verify };
+      showResult();
+      done('s5'); enable('s6');
+      $('runStatus').innerHTML = '<span class="ok">✔ Fertig.</span>';
+      beep(true);
+      $('s6').scrollIntoView({ behavior: 'smooth' });
+    } catch (e) {
+      await hideOverlay();
+      log('Messung: ' + e.message);
+      if (e.message !== 'Abgebrochen') beep(false);
+      $('runStatus').innerHTML = `<span class="bad">✘ ${e.message}</span>`;
+    }
+  };
+
+  function showResult() {
+    const { m1, m2, profile: p, verify } = result;
+    const before = Calib.channelModel(m1);
+    const kpi = (v, l) => `<div class="kpi"><b>${v}</b><span>${l}</span></div>`;
+    const W2 = C.scale(p.white, p.luminance), K2 = m2.black;
+    const mean = verify.reduce((a, v) => a + v.dE, 0) / verify.length, max = Math.max(...verify.map(v => v.dE));
+    const grade = mean < 1 && max < 3 ? ['ok', 'sehr gut'] : mean < 2 && max < 5 ? ['warn', 'brauchbar'] : ['bad', 'ungenau'];
+    $('result').innerHTML = `
+      <div class="kpis">
+        ${kpi(fmt(W2[1], 0) + ' cd/m²', 'Weiß-Helligkeit')}
+        ${kpi(fmt(C.cct(W2), 0) + ' K', 'Weißpunkt (vorher ' + fmt(C.cct(before.W), 0) + ' K)')}
+        ${kpi(fmt(Calib.effectiveGamma(m2), 2), 'Gamma (vorher ' + fmt(Calib.effectiveGamma(m1), 2) + ')')}
+        ${kpi(K2[1] > 0 ? fmt(W2[1] / K2[1], 0) + ':1' : '—', 'Kontrast')}
+      </div>
+      <p>Prüfung mit ${verify.length} Testfarben: <b class="${grade[0]}">ΔE₀₀ Mittel ${fmt(mean, 2)}, Maximum ${fmt(max, 2)} – ${grade[1]}</b>.
+      <span class="note">Unter 1 ist für das Auge nicht unterscheidbar, unter 3 gilt als gut.</span></p>
+      <details><summary>Alle Testfarben</summary><table><tr><th>Farbe</th><th>ΔE₀₀ Profil</th><th>ΔE₀₀ zu sRGB</th></tr>
+        ${verify.map(v => `<tr><td><span class="sw" style="background:rgb(${v.srgb})"></span>${v.name}${v.clipped ? ' <span class="note">(außerhalb Farbraum)</span>' : ''}</td><td>${fmt(v.dE, 2)}</td><td>${fmt(v.dEtarget, 2)}</td></tr>`).join('')}
+      </table></details>`;
+  }
+
+  function download(name, data, type) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type })); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  const fileBase = () => {
+    const mon = ($('monName').value.trim() || 'Monitor').replace(/[^\w\- äöüÄÖÜß]/g, '').trim();
+    return `${mon} ${new Date().toISOString().slice(0, 10)}`;
+  };
+  $('btnDownload').onclick = () => {
+    if (!result) return;
+    const desc = `${fileBase()} (NIOcalibrate, ${$('whitept').selectedOptions[0].text.split(' –')[0]}, ${$('trc').selectedOptions[0].text.split(' –')[0]})`;
+    const icc = ICC.build({ description: desc, copyright: 'Kein Copyright, freie Nutzung', profile: result.profile, vcgt: result.vcgtObj });
+    download(fileBase() + '.icc', icc, 'application/vnd.iccprofile');
+    done('s6');
+  };
+  $('btnJson').onclick = () => {
+    if (!result) return;
+    const { profile, vcgtObj, ...rest } = result;
+    download(fileBase() + ' Messdaten.json', JSON.stringify({ ...rest, white: profile.white, luminance: profile.luminance, colorantsD50: profile.colD50 }, null, 1), 'application/json');
+  };
+})();
+
+</script>
+</body>
+</html>

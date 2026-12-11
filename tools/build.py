@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""Baut index.html: alle Skripte aus src/ in eine einzige Datei (funktioniert per Doppelklick, ohne Server)."""
+import pathlib
+root = pathlib.Path(__file__).resolve().parent.parent
+src = root / 'src'
+order = ['cmf.js', 'color.js', 'i1d3.js', 'calib.js', 'icc.js', 'app.js']
+scripts = '\n'.join(f'<script>\n// ---- {n} ----\n{(src / n).read_text()}\n</script>' for n in order)
+html = (src / 'index.html').read_text().replace('<!--SCRIPTS-->', scripts)
+(root / 'index.html').write_text(html)
+print('index.html', len(html), 'Bytes')
