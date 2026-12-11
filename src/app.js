@@ -31,6 +31,7 @@
       await dev.connect();
       log(`Gerät: ${dev.name}, Firmware ${dev.firmware}, ${dev.variant || 'bereits entsperrt'}`);
       $('devStatus').innerHTML = `<span class="ok">✔ ${dev.name} bereit</span> <span class="note">Firmware ${dev.firmware}</span>`;
+      applyCorrection();
       done('s1'); done('s2'); enable('s3', 's4', 's5');
     } catch (e) {
       log('Verbindung: ' + e.message);
@@ -38,19 +39,27 @@
     }
   };
 
-  $('ccssMode').onchange = () => {
-    if ($('ccssMode').value === 'file') $('ccssFile').click();
-    else { ccss = null; $('ccssInfo').textContent = ''; dev?.setSamples(null); }
-  };
+  // Spektralkorrektur: eingebaut, Standard oder eigene Datei
+  function applyCorrection() {
+    const mode = $('ccssMode').value;
+    $('ccssFile').hidden = mode !== 'file';
+    if (mode === 'std') { ccss = null; $('ccssInfo').textContent = 'Standard-Kalibrierung des Messgeräts.'; }
+    else if (mode === 'pfs') { ccss = CCSS_BUILTIN.pfs; $('ccssInfo').innerHTML = '<span class="ok">✔</span> eingebaute Korrektur aktiv'; }
+    else if (!ccss || ccss.builtin) { ccss = null; $('ccssInfo').textContent = 'Bitte .ccss-Datei auswählen.'; }
+    try { dev?.setSamples(ccss?.samples || null); } catch (e) { log('Korrektur: ' + e.message); }
+  }
+  CCSS_BUILTIN.pfs.builtin = true;
+  $('ccssMode').onchange = applyCorrection;
   $('ccssFile').onchange = async () => {
     const f = $('ccssFile').files[0]; if (!f) return;
     try {
       ccss = I1D3.parseCCSS(await f.text());
-      dev?.setSamples(ccss.samples);
       $('ccssInfo').innerHTML = `<span class="ok">✔</span> ${ccss.name} ${ccss.tech ? '(' + ccss.tech + ')' : ''}, ${ccss.samples.length} Spektren`;
+      dev?.setSamples(ccss.samples);
       log('Spektralkorrektur geladen: ' + f.name);
-    } catch (e) { $('ccssInfo').innerHTML = `<span class="bad">✘ ${e.message}</span>`; $('ccssMode').value = 'std'; ccss = null; }
+    } catch (e) { ccss = null; $('ccssInfo').innerHTML = `<span class="bad">✘ ${e.message}</span>`; }
   };
+  applyCorrection();
 
   function targetXY() {
     const v = $('whitept').value;

@@ -135,10 +135,13 @@
           <option value="window">Fenster in der Mitte (OLED)</option>
         </select></div>
       <div><label>Spektralkorrektur für die Panel-Technik</label>
-        <select id="ccssMode"><option value="std" selected>Standard (wie ArgyllCMS)</option><option value="file">.ccss-Datei laden …</option></select>
-        <input type="file" id="ccssFile" accept=".ccss" hidden>
-        <div class="note" id="ccssInfo"></div>
-        <div class="note">Wide-Gamut-Monitore mit KSF/PFS-Hintergrundlicht (z. B. Eve Spectrum): am genauesten mit der Korrektur „PFS Phosphor“ aus DisplayCAL (Datei im Ordner <code>~/Library/Application Support/ArgyllCMS</code>).</div></div>
+        <select id="ccssMode">
+          <option value="std">Standard (wie ArgyllCMS)</option>
+          <option value="pfs" selected>PFS/KSF-Phosphor – Wide-Gamut-LCD, z. B. Eve Spectrum</option>
+          <option value="file">Eigene .ccss-Datei …</option>
+        </select>
+        <input type="file" id="ccssFile" accept=".ccss,.CCSS,text/plain" hidden style="margin-top:6px">
+        <div class="note" id="ccssInfo"></div></div>
     </div>
   </section>
 
