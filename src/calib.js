@@ -115,6 +115,37 @@ const Calib = (() => {
     return g.reduce((a, b) => a + b, 0) / g.length;
   }
 
-  return { RAMP, TRC, channelModel, whiteTarget, buildVCGT, applyVCGT, applyCurve, buildProfile, profileForward, profileInverse,
+
+  // ---------- Ohne Messgerät (iPhone-Modus) ----------
+  // Kalibrierkurven aus Augenabgleich (Weiß-Multiplikatoren, Gamma je Kanal) und Kamera-Graubalance
+  function buildManualVCGT({ whiteMul, gammas, trc, corrections = [] }, n = 256) {
+    const f = TRC[trc] || TRC.gamma22;
+    const pts = [{ level: 0, dr: 0, db: 0 }, ...corrections.filter(c => c.ok !== false), { level: 1, dr: 0, db: 0 }].sort((a, b) => a.level - b.level);
+    const corr = (x, k) => { let i = 0; while (i < pts.length - 2 && x > pts[i + 1].level) i++;
+      const a = pts[i], b = pts[i + 1], t = (x - a.level) / (b.level - a.level || 1); return a[k] + (b[k] - a[k]) * Math.max(0, Math.min(1, t)); };
+    const curves = [0, 1, 2].map(c => Float64Array.from({ length: n }, (_, i) => {
+      const x = i / (n - 1);
+      let v = Math.pow(whiteMul[c] * f(x), 1 / gammas[c]);
+      if (c === 0) v *= 1 + corr(x, 'dr');
+      if (c === 2) v *= 1 + corr(x, 'db');
+      return Math.max(0, Math.min(1, v));
+    }));
+    for (const cv of curves) { cv[0] = 0; for (let i = 1; i < n; i++) cv[i] = Math.max(cv[i], cv[i - 1]); }
+    return { curves };
+  }
+
+  // Profil aus angenommenen Primärfarben, D65-Weiß (abgeglichen gegen das iPhone) und Zielkurve
+  function syntheticProfile(primXY, trc, luminance = 120) {
+    const W = C.xyY2XYZ(0.3127, 0.3290, 1);
+    const P = C.cols(...primXY.map(([x, y]) => C.xyY2XYZ(x, y, 1)));
+    const S = C.mulv(C.inv(P), W);
+    const colorants = [0, 1, 2].map(c => [0, 1, 2].map(r => P[r][c] * S[c]));
+    const chad = C.bradford(W, C.D50);
+    const f = TRC[trc] || TRC.gamma22;
+    return { colorants: colorants.map(col => C.scale(col, luminance)), colD50: colorants.map(col => C.mulv(chad, col)),
+             trc: [f, f, f], chad, white: W, luminance, blackY: 0 };
+  }
+
+  return { buildManualVCGT, syntheticProfile, RAMP, TRC, channelModel, whiteTarget, buildVCGT, applyVCGT, applyCurve, buildProfile, profileForward, profileInverse,
            VERIFY, verifyTarget, deltaE, effectiveGamma };
 })();

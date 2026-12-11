@@ -50,8 +50,29 @@
 </style>
 </head>
 <body>
+
+<div id="phone" hidden>
+  <div style="padding:18px">
+    <h1 style="font-size:22px">NIOcalibrate · iPhone</h1>
+    <div class="tabs" style="margin:10px 0"><button id="tabRef" class="on">Referenzweiß</button><button id="tabCam">Kamera</button></div>
+    <div id="paneRef">
+      <p class="note">True Tone, Night Shift und „Automatische Helligkeit“ ausschalten. Helligkeit etwa wie am Monitor. Dann tippen: Das iPhone zeigt reines D65-Weiß. Nochmals tippen beendet.</p>
+      <button class="primary" id="refGo">Referenzweiß zeigen</button>
+    </div>
+    <div id="paneCam" hidden>
+      <p class="note">iPhone quer halten und auf den Monitor richten: linker Rahmen auf die linke, rechter Rahmen auf die rechte Bildschirmhälfte. „Bereit“ tippen, dann am Mac starten.</p>
+      <div style="position:relative;width:100%;max-width:640px"><video id="camVideo" playsinline muted autoplay style="width:100%;border-radius:8px;background:#000"></video>
+        <div style="position:absolute;left:12%;top:30%;width:26%;height:40%;border:2px solid #4ade80;border-radius:6px"></div>
+        <div style="position:absolute;left:62%;top:30%;width:26%;height:40%;border:2px solid #60a5fa;border-radius:6px"></div></div>
+      <button class="primary" id="camStart">Kamera starten</button> <button id="camReady" disabled>Bereit</button>
+      <div class="status" id="camStatus"></div>
+      <div id="camResult"></div>
+    </div>
+  </div>
+  <div id="refWhite" style="position:fixed;inset:0;background:#fff;display:none;z-index:50"></div>
+</div>
 <div id="overlay"><div id="patch"></div><div class="info" id="ovInfo"></div></div>
-<main>
+<main id="mainApp">
   <h1>NIOcalibrate</h1>
   <p class="sub">Monitor kalibrieren und ICC-Profil erzeugen, direkt im Browser. Für X-Rite ColorMunki Display und i1Display Pro.</p>
 
@@ -154,6 +175,25 @@
       <li>Bei mehreren Monitoren für jeden Monitor ein eigenes Profil erstellen und zuweisen.</li>
     </ol>
     <p class="note">Die Prüfwerte oben wurden mit den Kalibrierkurven gemessen, die das Profil enthält. Nach dem Installieren zeigt der Monitor genau diesen Zustand.</p>
+  </section>
+
+  <section id="s7">
+    <h2><span class="n">i</span>Ohne Messgerät: iPhone-Modus</h2>
+    <p class="note">Notlösung, wenn das Messgerät fehlt oder ausfällt. Den Weißpunkt gleichst du mit dem Auge gegen das iPhone-Display ab, das Gamma mit einem Streifenmuster, die Graubalance misst die iPhone-Kamera. Ergebnis ist deutlich ungenauer als mit Messgerät, aber besser als unkalibriert. Vorbereitung wie in Schritt 1 (Systemprofil sRGB).</p>
+    <div class="grid">
+      <div><label>Farbraum des Monitors (Annahme)</label><select id="phGamut"></select></div>
+      <div><label>Tonwertkurve</label><div class="note" style="padding-top:8px">wie in Schritt 3 gewählt</div></div>
+    </div>
+    <ol class="check" style="padding-left:20px">
+      <li><b>Weiß abgleichen.</b> Auf dem iPhone <code id="phUrl1"></code> öffnen → „Referenzweiß“. True Tone und Night Shift am iPhone aus, iPhone-Helligkeit etwa wie der Monitor. iPhone neben das Bild halten und mit den Pfeiltasten das Monitorweiß angleichen.<br>
+        <button id="phWhite">Weiß abgleichen</button> <span class="note" id="phWhiteRes"></span></li>
+      <li><b>Gamma abgleichen.</b> Aus 1 bis 2 m Abstand (oder mit zusammengekniffenen Augen) das mittlere Feld mit ← → so einstellen, dass es mit dem Streifenmuster verschmilzt. Viermal: Grau, Rot, Grün, Blau.<br>
+        <button id="phGamma">Gamma abgleichen</button> <span class="note" id="phGammaRes"></span></li>
+      <li><b>Graubalance mit der Kamera</b> (optional). Auf dem iPhone <code id="phUrl2"></code> → „Kamera“, das iPhone im Querformat auf den Monitor richten, sodass der linke Rahmen auf der linken und der rechte auf der rechten Bildschirmhälfte liegt, „Bereit“ tippen. Dann hier starten. Dauert etwa 70 Sekunden, iPhone ruhig halten.<br>
+        <button id="phCam">Kamera-Messung starten</button>
+        <div style="margin-top:6px"><label>Code vom iPhone</label><input type="text" id="phCode" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-X" style="max-width:340px"> <span class="note" id="phCodeRes"></span></div></li>
+      <li><button class="primary" id="phBuild" disabled>ICC-Profil erstellen</button> <span class="note" id="phBuildRes"></span></li>
+    </ol>
   </section>
 
   <details><summary>Protokoll</summary><div id="log"></div></details>

@@ -50,8 +50,29 @@
 </style>
 </head>
 <body>
+
+<div id="phone" hidden>
+  <div style="padding:18px">
+    <h1 style="font-size:22px">NIOcalibrate · iPhone</h1>
+    <div class="tabs" style="margin:10px 0"><button id="tabRef" class="on">Referenzweiß</button><button id="tabCam">Kamera</button></div>
+    <div id="paneRef">
+      <p class="note">True Tone, Night Shift und „Automatische Helligkeit“ ausschalten. Helligkeit etwa wie am Monitor. Dann tippen: Das iPhone zeigt reines D65-Weiß. Nochmals tippen beendet.</p>
+      <button class="primary" id="refGo">Referenzweiß zeigen</button>
+    </div>
+    <div id="paneCam" hidden>
+      <p class="note">iPhone quer halten und auf den Monitor richten: linker Rahmen auf die linke, rechter Rahmen auf die rechte Bildschirmhälfte. „Bereit“ tippen, dann am Mac starten.</p>
+      <div style="position:relative;width:100%;max-width:640px"><video id="camVideo" playsinline muted autoplay style="width:100%;border-radius:8px;background:#000"></video>
+        <div style="position:absolute;left:12%;top:30%;width:26%;height:40%;border:2px solid #4ade80;border-radius:6px"></div>
+        <div style="position:absolute;left:62%;top:30%;width:26%;height:40%;border:2px solid #60a5fa;border-radius:6px"></div></div>
+      <button class="primary" id="camStart">Kamera starten</button> <button id="camReady" disabled>Bereit</button>
+      <div class="status" id="camStatus"></div>
+      <div id="camResult"></div>
+    </div>
+  </div>
+  <div id="refWhite" style="position:fixed;inset:0;background:#fff;display:none;z-index:50"></div>
+</div>
 <div id="overlay"><div id="patch"></div><div class="info" id="ovInfo"></div></div>
-<main>
+<main id="mainApp">
   <h1>NIOcalibrate</h1>
   <p class="sub">Monitor kalibrieren und ICC-Profil erzeugen, direkt im Browser. Für X-Rite ColorMunki Display und i1Display Pro.</p>
 
@@ -154,6 +175,25 @@
       <li>Bei mehreren Monitoren für jeden Monitor ein eigenes Profil erstellen und zuweisen.</li>
     </ol>
     <p class="note">Die Prüfwerte oben wurden mit den Kalibrierkurven gemessen, die das Profil enthält. Nach dem Installieren zeigt der Monitor genau diesen Zustand.</p>
+  </section>
+
+  <section id="s7">
+    <h2><span class="n">i</span>Ohne Messgerät: iPhone-Modus</h2>
+    <p class="note">Notlösung, wenn das Messgerät fehlt oder ausfällt. Den Weißpunkt gleichst du mit dem Auge gegen das iPhone-Display ab, das Gamma mit einem Streifenmuster, die Graubalance misst die iPhone-Kamera. Ergebnis ist deutlich ungenauer als mit Messgerät, aber besser als unkalibriert. Vorbereitung wie in Schritt 1 (Systemprofil sRGB).</p>
+    <div class="grid">
+      <div><label>Farbraum des Monitors (Annahme)</label><select id="phGamut"></select></div>
+      <div><label>Tonwertkurve</label><div class="note" style="padding-top:8px">wie in Schritt 3 gewählt</div></div>
+    </div>
+    <ol class="check" style="padding-left:20px">
+      <li><b>Weiß abgleichen.</b> Auf dem iPhone <code id="phUrl1"></code> öffnen → „Referenzweiß“. True Tone und Night Shift am iPhone aus, iPhone-Helligkeit etwa wie der Monitor. iPhone neben das Bild halten und mit den Pfeiltasten das Monitorweiß angleichen.<br>
+        <button id="phWhite">Weiß abgleichen</button> <span class="note" id="phWhiteRes"></span></li>
+      <li><b>Gamma abgleichen.</b> Aus 1 bis 2 m Abstand (oder mit zusammengekniffenen Augen) das mittlere Feld mit ← → so einstellen, dass es mit dem Streifenmuster verschmilzt. Viermal: Grau, Rot, Grün, Blau.<br>
+        <button id="phGamma">Gamma abgleichen</button> <span class="note" id="phGammaRes"></span></li>
+      <li><b>Graubalance mit der Kamera</b> (optional). Auf dem iPhone <code id="phUrl2"></code> → „Kamera“, das iPhone im Querformat auf den Monitor richten, sodass der linke Rahmen auf der linken und der rechte auf der rechten Bildschirmhälfte liegt, „Bereit“ tippen. Dann hier starten. Dauert etwa 70 Sekunden, iPhone ruhig halten.<br>
+        <button id="phCam">Kamera-Messung starten</button>
+        <div style="margin-top:6px"><label>Code vom iPhone</label><input type="text" id="phCode" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-X" style="max-width:340px"> <span class="note" id="phCodeRes"></span></div></li>
+      <li><button class="primary" id="phBuild" disabled>ICC-Profil erstellen</button> <span class="note" id="phBuildRes"></span></li>
+    </ol>
   </section>
 
   <details><summary>Protokoll</summary><div id="log"></div></details>
@@ -603,7 +643,38 @@ const Calib = (() => {
     return g.reduce((a, b) => a + b, 0) / g.length;
   }
 
-  return { RAMP, TRC, channelModel, whiteTarget, buildVCGT, applyVCGT, applyCurve, buildProfile, profileForward, profileInverse,
+
+  // ---------- Ohne Messgerät (iPhone-Modus) ----------
+  // Kalibrierkurven aus Augenabgleich (Weiß-Multiplikatoren, Gamma je Kanal) und Kamera-Graubalance
+  function buildManualVCGT({ whiteMul, gammas, trc, corrections = [] }, n = 256) {
+    const f = TRC[trc] || TRC.gamma22;
+    const pts = [{ level: 0, dr: 0, db: 0 }, ...corrections.filter(c => c.ok !== false), { level: 1, dr: 0, db: 0 }].sort((a, b) => a.level - b.level);
+    const corr = (x, k) => { let i = 0; while (i < pts.length - 2 && x > pts[i + 1].level) i++;
+      const a = pts[i], b = pts[i + 1], t = (x - a.level) / (b.level - a.level || 1); return a[k] + (b[k] - a[k]) * Math.max(0, Math.min(1, t)); };
+    const curves = [0, 1, 2].map(c => Float64Array.from({ length: n }, (_, i) => {
+      const x = i / (n - 1);
+      let v = Math.pow(whiteMul[c] * f(x), 1 / gammas[c]);
+      if (c === 0) v *= 1 + corr(x, 'dr');
+      if (c === 2) v *= 1 + corr(x, 'db');
+      return Math.max(0, Math.min(1, v));
+    }));
+    for (const cv of curves) { cv[0] = 0; for (let i = 1; i < n; i++) cv[i] = Math.max(cv[i], cv[i - 1]); }
+    return { curves };
+  }
+
+  // Profil aus angenommenen Primärfarben, D65-Weiß (abgeglichen gegen das iPhone) und Zielkurve
+  function syntheticProfile(primXY, trc, luminance = 120) {
+    const W = C.xyY2XYZ(0.3127, 0.3290, 1);
+    const P = C.cols(...primXY.map(([x, y]) => C.xyY2XYZ(x, y, 1)));
+    const S = C.mulv(C.inv(P), W);
+    const colorants = [0, 1, 2].map(c => [0, 1, 2].map(r => P[r][c] * S[c]));
+    const chad = C.bradford(W, C.D50);
+    const f = TRC[trc] || TRC.gamma22;
+    return { colorants: colorants.map(col => C.scale(col, luminance)), colD50: colorants.map(col => C.mulv(chad, col)),
+             trc: [f, f, f], chad, white: W, luminance, blackY: 0 };
+  }
+
+  return { buildManualVCGT, syntheticProfile, RAMP, TRC, channelModel, whiteTarget, buildVCGT, applyVCGT, applyCurve, buildProfile, profileForward, profileInverse,
            VERIFY, verifyTarget, deltaE, effectiveGamma };
 })();
 
@@ -673,6 +744,83 @@ const ICC = (() => {
   }
 
   return { build };
+})();
+
+</script>
+<script>
+// ---- iphone.js ----
+// iPhone-Modus: gemeinsamer Ablaufplan (Mac zeigt, iPhone filmt), Auswertung und Ergebniscode.
+const IPhoneMode = (() => {
+  const LEVELS = [0.25, 0.4, 0.55, 0.7, 0.85];
+  const GRID = [-0.03, -0.015, 0, 0.015, 0.03];
+  const STEP = 0.45;                                        // Sekunden pro Feld
+  const LEAD = 3.0;                                         // Schwarz vor dem Startsignal
+  const SYNC = [['w', 0.5], ['k', 0.5], ['w', 0.5], ['k', 0.8]];
+  const SYNC_LEN = SYNC.reduce((a, s) => a + s[1], 0);
+
+  // Feldfolge: pro Graustufe 2 Einschwingfelder, dann 5×5 Farbstiche (Rot- und Blau-Multiplikator)
+  const STEPS = [];
+  for (const level of LEVELS) {
+    STEPS.push({ level, dr: 0, db: 0, skip: true }, { level, dr: 0, db: 0, skip: true });
+    for (const dr of GRID) for (const db of GRID) STEPS.push({ level, dr, db });
+  }
+  const DURATION = SYNC_LEN + STEPS.length * STEP;
+
+  // Kleinste Quadrate: y = c0 + c1·x1 + c2·x2
+  function fitPlane(pts) {
+    const A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], b = [0, 0, 0];
+    for (const [x1, x2, y] of pts) {
+      const v = [1, x1, x2];
+      for (let i = 0; i < 3; i++) { b[i] += v[i] * y; for (let j = 0; j < 3; j++) A[i][j] += v[i] * v[j]; }
+    }
+    return Color.mulv(Color.inv(A), b);
+  }
+
+  // samples: [{step, left:[r,g,b], right:[r,g,b]}] gemittelt pro Feld → Korrektur je Graustufe
+  function analyse(samples) {
+    return LEVELS.map(level => {
+      const pts = samples.filter(s => s.step.level === level && !s.step.skip);
+      if (pts.length < 15) return { level, ok: false, dr: 0, db: 0, why: 'zu wenige Bilder' };
+      const dR = [], dB = [];
+      for (const s of pts) {
+        const [rl, gl, bl] = s.left, [rr, gr, br] = s.right;
+        dR.push([s.step.dr, s.step.db, Math.log((rr / gr) / (rl / gl))]);
+        dB.push([s.step.dr, s.step.db, Math.log((br / gr) / (bl / gl))]);
+      }
+      const a = fitPlane(dR), b = fitPlane(dB);
+      // Erwartung: mehr Rot → Rot/Grün steigt (a1 > 0), mehr Blau → Blau/Grün steigt (b2 > 0)
+      if (!(a[1] > 0.05 && b[2] > 0.05)) return { level, ok: false, dr: 0, db: 0, why: 'Kamera reagiert nicht' };
+      const sol = Color.mulv(Color.inv([[a[1], a[2], 0], [b[1], b[2], 0], [0, 0, 1]]), [-a[0], -b[0], 0]);
+      const clamp = v => Math.max(-0.08, Math.min(0.08, v));
+      return { level, ok: true, dr: clamp(sol[0]), db: clamp(sol[1]) };
+    });
+  }
+
+  // Ergebniscode: pro Stufe zwei Werte in 0,1-%-Schritten, je 2 Zeichen Basis 36, plus Prüfzeichen
+  const B36 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  function encode(res) {
+    let s = '';
+    for (const r of res) for (const v of [r.dr, r.db]) { const n = Math.round(v * 1000) + 648; s += B36[Math.floor(n / 36)] + B36[n % 36]; }
+    const sum = [...s].reduce((a, c) => a + B36.indexOf(c), 0) % 36;
+    return (s + B36[sum]).replace(/(.{4})/g, '$1-').replace(/-$/, '');
+  }
+  function decode(code) {
+    const s = code.toUpperCase().replace(/[^0-9A-Z]/g, '');
+    if (s.length !== LEVELS.length * 4 + 1) throw new Error('Code hat die falsche Länge.');
+    const body = s.slice(0, -1), sum = [...body].reduce((a, c) => a + B36.indexOf(c), 0) % 36;
+    if (B36[sum] !== s.slice(-1)) throw new Error('Code ist fehlerhaft (Tippfehler?).');
+    const vals = []; for (let i = 0; i < body.length; i += 2) vals.push((B36.indexOf(body[i]) * 36 + B36.indexOf(body[i + 1]) - 648) / 1000);
+    return LEVELS.map((level, i) => ({ level, dr: vals[2 * i], db: vals[2 * i + 1] }));
+  }
+
+  // Annahmen für das Profil (ohne Messgerät sind die Primärfarben nicht messbar)
+  const GAMUTS = {
+    p3: { name: 'Display P3 / DCI-P3 (Wide-Gamut, z. B. Eve Spectrum nativ)', xy: [[0.680, 0.320], [0.265, 0.690], [0.150, 0.060]] },
+    srgb: { name: 'sRGB (Standard-Monitor oder sRGB-Modus)', xy: [[0.640, 0.330], [0.300, 0.600], [0.150, 0.060]] },
+    adobe: { name: 'Adobe RGB', xy: [[0.640, 0.330], [0.210, 0.710], [0.150, 0.060]] },
+  };
+
+  return { LEVELS, GRID, STEP, LEAD, SYNC, SYNC_LEN, STEPS, DURATION, analyse, encode, decode, GAMUTS };
 })();
 
 </script>
@@ -933,6 +1081,261 @@ const ICC = (() => {
     if (!result) return;
     const { profile, vcgtObj, ...rest } = result;
     download(fileBase() + ' Messdaten.json', JSON.stringify({ ...rest, white: profile.white, luminance: profile.luminance, colorantsD50: profile.colD50 }, null, 1), 'application/json');
+  };
+})();
+
+</script>
+<script>
+// ---- app-iphone.js ----
+// Mac-Seite des iPhone-Modus: Weiß- und Gamma-Abgleich per Auge, Abspielen der Kamera-Sequenz, Profil.
+(() => {
+  if (/[?&](iphone|ref)\b/.test(location.search)) return;
+  const $ = id => document.getElementById(id);
+  const C = Color, IP = IPhoneMode;
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const fmt = (v, d = 2) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const url = location.origin.startsWith('http') ? location.origin + location.pathname + '?iphone' : 'nioet.github.io/NIOcalibrate/?iphone';
+  $('phUrl1').textContent = $('phUrl2').textContent = url.replace(/^https?:\/\//, '');
+  for (const [k, g] of Object.entries(IP.GAMUTS)) $('phGamut').add(new Option(g.name, k));
+
+  const state = JSON.parse(localStorage.getItem('nio-iphone') || '{}');
+  const save = () => { localStorage.setItem('nio-iphone', JSON.stringify(state)); refresh(); };
+  function refresh() {
+    if (state.whiteMul) $('phWhiteRes').textContent = '✔ R ' + fmt(state.whiteMul[0], 3) + ' · G ' + fmt(state.whiteMul[1], 3) + ' · B ' + fmt(state.whiteMul[2], 3);
+    if (state.gammas) $('phGammaRes').textContent = '✔ Gamma R ' + fmt(state.gammas[0]) + ' · G ' + fmt(state.gammas[1]) + ' · B ' + fmt(state.gammas[2]);
+    $('phBuild').disabled = !(state.whiteMul && state.gammas);
+  }
+  refresh();
+
+  // Vollbild-Fläche mit Canvas in Gerätepixeln
+  const overlay = $('overlay'), patch = $('patch');
+  let canvas = null;
+  async function open() {
+    overlay.className = 'full'; overlay.style.display = 'block'; overlay.style.cursor = 'none';
+    try { await document.documentElement.requestFullscreen(); } catch {}
+    await sleep(400);
+    canvas = document.createElement('canvas');
+    canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%';
+    canvas.width = Math.round(innerWidth * devicePixelRatio); canvas.height = Math.round(innerHeight * devicePixelRatio);
+    overlay.appendChild(canvas);
+    return canvas.getContext('2d');
+  }
+  async function close() {
+    canvas?.remove(); canvas = null; overlay.style.display = 'none';
+    if (document.fullscreenElement) try { await document.exitFullscreen(); } catch {}
+  }
+  const rgbCss = v => `rgb(${v.map(x => Math.max(0, Math.min(255, Math.round(x * 255)))).join(',')})`;
+  function hint(ctx, text) {
+    const s = devicePixelRatio; ctx.font = `${13 * s}px system-ui`; ctx.fillStyle = '#777';
+    ctx.fillText(text, 16 * s, canvas.height - 16 * s);
+  }
+  const keyLoop = handler => new Promise(resolve => {
+    const on = e => { const r = handler(e); if (r !== undefined) { removeEventListener('keydown', on, true); resolve(r); } e.preventDefault(); };
+    addEventListener('keydown', on, true);
+  });
+
+  // 1. Weiß gegen das iPhone abgleichen
+  $('phWhite').onclick = async () => {
+    const ctx = await open();
+    let u = 0, v = 0;
+    const mul = () => { const m = [1 + u, 1 + v, 1 - u]; const k = Math.max(...m); return m.map(x => x / k); };
+    const draw = () => {
+      ctx.fillStyle = rgbCss(mul()); ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#000'; ctx.fillRect(0, canvas.height - 40 * devicePixelRatio, canvas.width, 40 * devicePixelRatio);
+      hint(ctx, `← wärmer   → kälter   ↑ mehr Grün   ↓ mehr Magenta   (Shift = größere Schritte)   Enter = fertig, Esc = abbrechen     R ${fmt(mul()[0], 3)}  G ${fmt(mul()[1], 3)}  B ${fmt(mul()[2], 3)}`);
+    };
+    draw();
+    const r = await keyLoop(e => {
+      const st = e.shiftKey ? 0.02 : 0.004;
+      if (e.key === 'ArrowLeft') u += st; else if (e.key === 'ArrowRight') u -= st;
+      else if (e.key === 'ArrowUp') v += st; else if (e.key === 'ArrowDown') v -= st;
+      else if (e.key === 'Enter') return 'ok'; else if (e.key === 'Escape') return 'esc';
+      u = Math.max(-0.4, Math.min(0.4, u)); v = Math.max(-0.3, Math.min(0.3, v)); draw();
+    });
+    await close();
+    if (r === 'ok') { state.whiteMul = mul(); save(); }
+  };
+
+  // 2. Gamma je Kanal: Streifen (50 % Licht) gegen Vollfläche
+  $('phGamma').onclick = async () => {
+    const ctx = await open();
+    const chans = [['Grau', [1, 1, 1]], ['Rot', [1, 0, 0]], ['Grün', [0, 1, 0]], ['Blau', [0, 0, 1]]];
+    const res = [];
+    for (const [name, ch] of chans) {
+      let val = 0.73;
+      const W = canvas.width, H = canvas.height, img = ctx.createImageData(W, H);
+      for (let y = 0; y < H; y++) if (y % 2 === 0) for (let x = 0; x < W; x++) { const o = (y * W + x) * 4; img.data[o] = ch[0] * 255; img.data[o + 1] = ch[1] * 255; img.data[o + 2] = ch[2] * 255; }
+      for (let i = 3; i < img.data.length; i += 4) img.data[i] = 255;
+      const draw = () => {
+        ctx.putImageData(img, 0, 0);
+        const s = Math.min(W, H) * 0.3;
+        ctx.fillStyle = rgbCss(ch.map(c => c * val)); ctx.fillRect(W / 2 - s / 2, H / 2 - s / 2, s, s);
+        ctx.fillStyle = '#000'; ctx.fillRect(0, H - 40 * devicePixelRatio, W, 40 * devicePixelRatio);
+        hint(ctx, `${name}: Feld mit ← → angleichen, bis es aus der Entfernung mit den Streifen verschmilzt (Shift = größere Schritte). Enter = weiter, Esc = abbrechen`);
+      };
+      draw();
+      const r = await keyLoop(e => {
+        const st = (e.shiftKey ? 5 : 1) / 255;
+        if (e.key === 'ArrowLeft') val -= st; else if (e.key === 'ArrowRight') val += st;
+        else if (e.key === 'Enter') return 'ok'; else if (e.key === 'Escape') return 'esc';
+        val = Math.max(0.3, Math.min(0.95, val)); draw();
+      });
+      if (r === 'esc') { await close(); return; }
+      res.push(Math.log(0.5) / Math.log(val));
+    }
+    await close();
+    state.gammas = res.slice(1); state.grayGamma = res[0]; save();
+  };
+
+  const baseOpts = () => ({ whiteMul: state.whiteMul, gammas: state.gammas, trc: $('trc').value });
+
+  // 3. Kamera-Sequenz abspielen (Zeitplan identisch mit der iPhone-Seite)
+  $('phCam').onclick = async () => {
+    if (!(state.whiteMul && state.gammas)) { $('phCodeRes').textContent = 'Bitte zuerst Weiß und Gamma abgleichen.'; return; }
+    const base = Calib.buildManualVCGT(baseOpts(), 1024);
+    const at = x => base.curves.map(cv => Calib.applyCurve(cv, x));
+    const ctx = await open(); const W = canvas.width, H = canvas.height;
+    const fill = (l, r) => { ctx.fillStyle = rgbCss(l); ctx.fillRect(0, 0, W / 2, H); ctx.fillStyle = rgbCss(r); ctx.fillRect(W / 2, 0, W / 2, H); };
+    let aborted = false; const esc = e => { if (e.key === 'Escape') aborted = true; }; addEventListener('keydown', esc);
+    fill([0, 0, 0], [0, 0, 0]); hint(ctx, 'Start in 3 Sekunden … iPhone ruhig halten. Esc bricht ab.');
+    await sleep(IP.LEAD * 1000);
+    const t0 = performance.now();
+    const white = at(1);
+    await new Promise(resolve => {
+      const frame = () => {
+        if (aborted) return resolve();
+        const t = (performance.now() - t0) / 1000;
+        if (t < IP.SYNC_LEN) {
+          let acc = 0, col = 'k'; for (const [c, d] of IP.SYNC) { if (t < acc + d) { col = c; break; } acc += d; }
+          const v = col === 'w' ? white : [0, 0, 0]; fill(v, v);
+        } else {
+          const k = Math.floor((t - IP.SYNC_LEN) / IP.STEP);
+          if (k >= IP.STEPS.length) return resolve();
+          const s = IP.STEPS[k], g = at(s.level);
+          fill(white, [g[0] * (1 + s.dr), g[1], g[2] * (1 + s.db)]);
+        }
+        requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    });
+    removeEventListener('keydown', esc);
+    await close();
+    $('phCodeRes').textContent = aborted ? 'Abgebrochen.' : 'Fertig. Jetzt den Code vom iPhone eingeben.';
+    $('phCode').focus();
+  };
+
+  $('phCode').oninput = () => {
+    const v = $('phCode').value.trim();
+    if (!v) { $('phCodeRes').textContent = ''; return; }
+    try {
+      const c = IP.decode(v);
+      $('phCodeRes').innerHTML = '<span class="ok">✔ gültig</span>'; state.corrections = c; save();
+    } catch (e) { $('phCodeRes').innerHTML = `<span class="bad">${e.message}</span>`; }
+  };
+
+  // 4. Profil erstellen
+  $('phBuild').onclick = () => {
+    const vcgt = Calib.buildManualVCGT({ ...baseOpts(), corrections: state.corrections || [] });
+    const g = IP.GAMUTS[$('phGamut').value];
+    const profile = Calib.syntheticProfile(g.xy, $('trc').value);
+    const mon = ($('monName').value.trim() || 'Monitor').replace(/[^\w\- äöüÄÖÜß]/g, '').trim();
+    const name = `${mon} ${new Date().toISOString().slice(0, 10)} iPhone`;
+    const icc = ICC.build({ description: `${name} (NIOcalibrate ohne Messgerät, D65)`, copyright: 'Kein Copyright, freie Nutzung', profile, vcgt });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([icc], { type: 'application/vnd.iccprofile' })); a.download = name + '.icc'; a.click();
+    $('phBuildRes').innerHTML = `<span class="ok">✔ ${name}.icc</span> – Installation wie in Schritt 6 beschrieben${state.corrections ? '' : ' (ohne Kamera-Graubalance)'}.`;
+  };
+})();
+
+</script>
+<script>
+// ---- iphone-page.js ----
+// iPhone-Seite: Referenzweiß und Kamera-Auswertung der Graubalance-Sequenz.
+(() => {
+  if (!/[?&](iphone|ref)\b/.test(location.search)) return;
+  const $ = id => document.getElementById(id);
+  const IP = IPhoneMode;
+  $('mainApp').hidden = true; $('phone').hidden = false;
+
+  const tab = which => {
+    $('paneRef').hidden = which !== 'ref'; $('paneCam').hidden = which !== 'cam';
+    $('tabRef').classList.toggle('on', which === 'ref'); $('tabCam').classList.toggle('on', which === 'cam');
+  };
+  $('tabRef').onclick = () => tab('ref'); $('tabCam').onclick = () => tab('cam');
+
+  // Referenzweiß (sRGB-Weiß = D65 auf dem iPhone-Display)
+  let wakeLock = null;
+  $('refGo').onclick = async () => { $('refWhite').style.display = 'block'; try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {} };
+  $('refWhite').onclick = () => { $('refWhite').style.display = 'none'; wakeLock?.release?.(); };
+
+  // Kamera
+  const video = $('camVideo'), status = m => $('camStatus').innerHTML = m;
+  const cv = document.createElement('canvas'); cv.width = 96; cv.height = 54;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  let track = null;
+
+  $('camStart').onclick = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+      video.srcObject = stream; track = stream.getVideoTracks()[0];
+      await video.play();
+      $('camReady').disabled = false;
+      status('Auf den Monitor richten. Am Mac sollte jetzt links Weiß zu sehen sein. Dann „Bereit“.');
+    } catch (e) { status(`<span class="bad">Kamera nicht verfügbar: ${e.message}</span>`); }
+  };
+
+  // Mittelwerte zweier Bildbereiche (links: Referenzweiß, rechts: Graufeld) und der Bildmitte
+  function readFrame() {
+    ctx.drawImage(video, 0, 0, cv.width, cv.height);
+    const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
+    const box = (x0, x1, y0, y1) => {
+      const s = [0, 0, 0]; let n = 0;
+      for (let y = Math.floor(y0 * cv.height); y < y1 * cv.height; y++)
+        for (let x = Math.floor(x0 * cv.width); x < x1 * cv.width; x++) { const o = (y * cv.width + x) * 4; s[0] += d[o]; s[1] += d[o + 1]; s[2] += d[o + 2]; n++; }
+      return s.map(v => v / n);
+    };
+    const left = box(0.12, 0.38, 0.3, 0.7), right = box(0.62, 0.88, 0.3, 0.7), all = box(0.1, 0.9, 0.2, 0.8);
+    return { left, right, lum: (all[0] + all[1] + all[2]) / 3 };
+  }
+
+  $('camReady').onclick = async () => {
+    $('camReady').disabled = true; $('camResult').innerHTML = '';
+    // Weißabgleich und Belichtung festhalten, wo Safari das erlaubt
+    try { await track.applyConstraints({ advanced: [{ whiteBalanceMode: 'manual' }, { exposureMode: 'manual' }, { focusMode: 'manual' }] }); } catch {}
+    status('Warte auf das Startsignal vom Mac …');
+    let base = null, t0 = null; const frames = [];
+    const steps = IP.STEPS.map(step => ({ step, n: 0, left: [0, 0, 0], right: [0, 0, 0] }));
+    const t1 = performance.now();
+    await new Promise(resolve => {
+      const tick = () => {
+        const now = performance.now(), f = readFrame();
+        if (t0 === null) {
+          base = base === null ? f.lum : Math.min(base * 1.02, f.lum * 0.2 + base * 0.8);
+          if (now - t1 > 800 && f.lum > Math.max(base * 1.8, base + 35)) { t0 = now; status('Startsignal erkannt, messe …'); }
+          if (now - t1 > 120000) { status('<span class="bad">Kein Startsignal erkannt.</span>'); return resolve(); }
+        } else {
+          const t = (now - t0) / 1000 - IP.SYNC_LEN;
+          if (t > IP.STEPS.length * IP.STEP + 0.3) return resolve();
+          if (t >= 0) {
+            const k = Math.floor(t / IP.STEP), ph = t / IP.STEP - k;
+            if (k < steps.length && ph > 0.3 && ph < 0.9) {
+              const clipped = f.left.some(v => v > 250) || f.right.some(v => v < 3);
+              if (!clipped) { const s = steps[k]; s.n++; for (let i = 0; i < 3; i++) { s.left[i] += f.left[i]; s.right[i] += f.right[i]; } }
+            }
+            status(`Messe … ${Math.min(100, Math.round(t / (IP.STEPS.length * IP.STEP) * 100))} %`);
+          }
+        }
+        (video.requestVideoFrameCallback ? video.requestVideoFrameCallback(tick) : requestAnimationFrame(tick));
+      };
+      video.requestVideoFrameCallback ? video.requestVideoFrameCallback(tick) : requestAnimationFrame(tick);
+    });
+    $('camReady').disabled = false;
+    if (t0 === null) return;
+    const samples = steps.filter(s => s.n > 0).map(s => ({ step: s.step, left: s.left.map(v => v / s.n), right: s.right.map(v => v / s.n) }));
+    const res = IP.analyse(samples), okN = res.filter(r => r.ok).length;
+    const code = IP.encode(res);
+    status(okN >= 3 ? '<span class="ok">✔ Fertig.</span> Diesen Code am Mac eingeben:' : '<span class="warn">Messung unsicher</span> (zu wenig verwertbare Stufen). Code trotzdem nutzbar, besser aber wiederholen:');
+    $('camResult').innerHTML = `<div style="font:600 26px ui-monospace,monospace;letter-spacing:.06em;margin:10px 0;user-select:all">${code}</div>
+      <table><tr><th>Graustufe</th><th>Rot</th><th>Blau</th><th></th></tr>${res.map(r => `<tr><td>${Math.round(r.level * 100)} %</td><td>${(r.dr * 100).toFixed(1)} %</td><td>${(r.db * 100).toFixed(1)} %</td><td>${r.ok ? '✔' : '✘ ' + (r.why || '')}</td></tr>`).join('')}</table>`;
   };
 })();
 
