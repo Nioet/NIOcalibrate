@@ -34,8 +34,11 @@
       applyCorrection();
       done('s1'); done('s2'); enable('s3', 's4', 's5');
     } catch (e) {
-      log('Verbindung: ' + e.message);
-      $('devStatus').innerHTML = `<span class="bad">✘ ${e.message}</span>`;
+      log('Verbindung: ' + e.name + ': ' + e.message);
+      const blocked = e.name === 'SecurityError' || /policy|permissions policy|disallowed/i.test(e.message);
+      $('devStatus').innerHTML = blocked
+        ? '<span class="bad">✘ Der Browser darf hier nicht auf USB-Geräte zugreifen.</span> <span class="note">Auf Firmenrechnern sperrt die IT das oft per Richtlinie („WebHID“). Ohne Messgerät geht der iPhone-Modus unten, oder die IT gibt WebHID für diese Seite frei (Richtlinie WebHidAskForUrls).</span>'
+        : `<span class="bad">✘ ${e.message}</span>`;
     }
   };
 
