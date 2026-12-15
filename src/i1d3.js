@@ -100,6 +100,9 @@ const I1D3 = (() => {
         const major = (cc >> 8) & 0xff; buf[0] = major; if (major === 0) buf[1] = cc & 0xff;
         const t = setTimeout(() => { this.pending = null; reject(new DeviceError('Messgerät antwortet nicht', 'timeout')); }, timeout);
         this.pending = d => {
+          // Antwort muss den Befehl zurückmelden (wie ArgyllCMS prüft). Verspätete Antworten
+          // eines früheren Befehls werden verworfen, sonst geraten Befehl und Antwort aus dem Takt.
+          if (cc !== CMD.getdiff && d[1] !== major && d[0] === 0) { this.log('Verspätete Antwort verworfen (0x' + d[1].toString(16) + ')'); return; }
           clearTimeout(t); this.pending = null;
           if (d[0] !== 0) return reject(new DeviceError('Gerätefehler 0x' + d[0].toString(16), d[0]));
           resolve(d);
@@ -161,8 +164,14 @@ const I1D3 = (() => {
 
     // Adaptive Messung: Frequenzmessung, bei dunklen Feldern Periodenmessung (wie ArgyllCMS)
     async measureRaw() {
-      const T = 0.2, f = await this.freqMeasure(T), hz = f.hz.slice();
-      if (hz.some(h => h > SAT_HZ)) throw new Error('Zu hell für das Messgerät.');
+      const T = 0.2;
+      let f = await this.freqMeasure(T);
+      if (f.hz.some(h => h > SAT_HZ)) {           // einmal wiederholen, falls ein Ausreißer
+        this.log('Sehr hoher Messwert ' + f.hz.map(h => Math.round(h)).join('/') + ' Hz, wiederhole');
+        f = await this.freqMeasure(T);
+      }
+      const hz = f.hz.slice();
+      if (hz.some(h => h > SAT_HZ)) throw new Error(`Zu hell für das Messgerät (${hz.map(h => Math.round(h)).join(' / ')} Hz). Liegt das Gerät flach auf, ist HDR aus und die Helligkeit nicht maximal?`);
       let mask = 0; const edgec = [0, 0, 0];
       for (let i = 0; i < 3; i++) {
         if (f.counts[i] < 400) {
