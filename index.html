@@ -53,7 +53,7 @@
 
 <div id="phone" hidden>
   <div style="padding:18px">
-    <h1 style="font-size:22px">NIOcalibrate · iPhone</h1><div class="note">Version 15.12.2026 09:51</div>
+    <h1 style="font-size:22px">NIOcalibrate · iPhone</h1><div class="note">Version 17.12.2026 09:44</div>
     <div class="tabs" style="margin:10px 0"><button id="tabRef" class="on">Referenzweiß</button><button id="tabCam">Kamera</button></div>
     <div id="paneRef">
       <p class="note">True Tone, Night Shift und „Automatische Helligkeit“ ausschalten. Helligkeit etwa wie am Monitor. Dann tippen: Das iPhone zeigt reines D65-Weiß. Nochmals tippen beendet.</p>
@@ -74,7 +74,7 @@
 <div id="overlay"><div id="patch"></div><div class="info" id="ovInfo"></div></div>
 <main id="mainApp">
   <h1>NIOcalibrate</h1>
-  <p class="sub">Monitor kalibrieren und ICC-Profil erzeugen, direkt im Browser. Für X-Rite ColorMunki Display und i1Display Pro. <span style="opacity:.6">Version 15.12.2026 09:51</span></p>
+  <p class="sub">Monitor kalibrieren und ICC-Profil erzeugen, direkt im Browser. Für X-Rite ColorMunki Display und i1Display Pro. <span style="opacity:.6">Version 17.12.2026 09:44</span></p>
 
   <div id="unsupported" class="bad" hidden>
     <section><b>Dieser Browser kann nicht auf das Messgerät zugreifen.</b><br>Bitte die Seite am Computer in <b>Google Chrome</b> oder <b>Microsoft Edge</b> öffnen (Mac oder Windows). Auf iPhone und iPad greift kein Browser auf USB-Messgeräte zu, auch Chrome nicht.</section>
@@ -454,15 +454,20 @@ const I1D3 = (() => {
         this.pending = d => {
           // Antwort muss den Befehl zurückmelden (wie ArgyllCMS prüft). Verspätete Antworten
           // eines früheren Befehls werden verworfen, sonst geraten Befehl und Antwort aus dem Takt.
-          if (cc !== CMD.getdiff && d[1] !== major && d[0] === 0) { this.log('Verspätete Antwort verworfen (0x' + d[1].toString(16) + ')'); return; }
+          if (cc !== CMD.getdiff && d[1] !== major && ![0x81, 0x83].includes(d[0])) { this.log('Fremde/verspätete Antwort verworfen (' + Array.from(d.slice(0, 4), x => x.toString(16).padStart(2, '0')).join(' ') + ')'); return; }
           clearTimeout(t); this.pending = null;
-          if (d[0] !== 0) return reject(new DeviceError('Gerätefehler 0x' + d[0].toString(16), d[0]));
+          if (d[0] !== 0) { this.log('Gerät meldet 0x' + d[0].toString(16) + ' bei Befehl 0x' + cc.toString(16)); return reject(new DeviceError('Gerätefehler 0x' + d[0].toString(16) + ' bei Befehl 0x' + cc.toString(16), d[0])); }
           resolve(d);
         };
         try { if (this.reportIds) await this.dev.sendReport(buf[0], buf.slice(1)); else await this.dev.sendReport(0, buf); }
         catch (e) { clearTimeout(t); this.pending = null; reject(e); }
       });
-      const p = this.queue.then(run, run); this.queue = p.catch(() => {}); return p;
+      const retry = () => run().catch(e => {
+        if (e.code === 0x83 || e.code === 0x81) throw e;
+        this.log('Wiederhole Befehl 0x' + cc.toString(16) + ' nach: ' + e.message);
+        return new Promise(r => setTimeout(r, 150)).then(run);
+      });
+      const p = this.queue.then(retry, retry); this.queue = p.catch(() => {}); return p;
     }
 
     async isLocked() { const d = await this.cmd(CMD.locked); return !(d[2] !== 0 || d[3] === 0); }

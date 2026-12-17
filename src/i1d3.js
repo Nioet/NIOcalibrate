@@ -102,15 +102,20 @@ const I1D3 = (() => {
         this.pending = d => {
           // Antwort muss den Befehl zurückmelden (wie ArgyllCMS prüft). Verspätete Antworten
           // eines früheren Befehls werden verworfen, sonst geraten Befehl und Antwort aus dem Takt.
-          if (cc !== CMD.getdiff && d[1] !== major && d[0] === 0) { this.log('Verspätete Antwort verworfen (0x' + d[1].toString(16) + ')'); return; }
+          if (cc !== CMD.getdiff && d[1] !== major && ![0x81, 0x83].includes(d[0])) { this.log('Fremde/verspätete Antwort verworfen (' + Array.from(d.slice(0, 4), x => x.toString(16).padStart(2, '0')).join(' ') + ')'); return; }
           clearTimeout(t); this.pending = null;
-          if (d[0] !== 0) return reject(new DeviceError('Gerätefehler 0x' + d[0].toString(16), d[0]));
+          if (d[0] !== 0) { this.log('Gerät meldet 0x' + d[0].toString(16) + ' bei Befehl 0x' + cc.toString(16)); return reject(new DeviceError('Gerätefehler 0x' + d[0].toString(16) + ' bei Befehl 0x' + cc.toString(16), d[0])); }
           resolve(d);
         };
         try { if (this.reportIds) await this.dev.sendReport(buf[0], buf.slice(1)); else await this.dev.sendReport(0, buf); }
         catch (e) { clearTimeout(t); this.pending = null; reject(e); }
       });
-      const p = this.queue.then(run, run); this.queue = p.catch(() => {}); return p;
+      const retry = () => run().catch(e => {
+        if (e.code === 0x83 || e.code === 0x81) throw e;
+        this.log('Wiederhole Befehl 0x' + cc.toString(16) + ' nach: ' + e.message);
+        return new Promise(r => setTimeout(r, 150)).then(run);
+      });
+      const p = this.queue.then(retry, retry); this.queue = p.catch(() => {}); return p;
     }
 
     async isLocked() { const d = await this.cmd(CMD.locked); return !(d[2] !== 0 || d[3] === 0); }
